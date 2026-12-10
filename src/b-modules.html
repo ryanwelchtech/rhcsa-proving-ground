@@ -275,9 +275,8 @@ c: OnUnitActiveSec= | 10min | Timer: 10 minutes after the last run
 ? As `amy`, log the message `rhcsa-cron` with `logger` every weekday at 08:15.
 > `crontab -e -u amy` edits that user's table. Fields: minute, hour, day of month, month, day of week.
 > Weekdays are `1-5`, so the line starts `15 8 * * 1-5`.
-! crontab -e -u amy
-! # add this line:
-! 15 8 * * 1-5 /usr/bin/logger rhcsa-cron
+! # interactively: crontab -e -u amy, then add the line below
+! echo '15 8 * * 1-5 /usr/bin/logger rhcsa-cron' | crontab -u amy -
 ! crontab -l -u amy
 ### A systemd timer
 ? Create a timer that runs `/usr/bin/logger rhcsa-timer` every 5 minutes and starts at boot.

@@ -514,6 +514,7 @@ cmd('visudo', async (c) => {
   }
   let cur = ''; try { cur = readFile(c.P, f); } catch (e) { /* new */ }
   for (;;) {
+    if (!c.term) return c.fail('visudo: no terminal; edit a file in /etc/sudoers.d with vim instead');
     const res = await c.term.edit(f, cur, 'vi');
     if (res == null) return 0;
     const bad = sudoCheck(res);
@@ -573,6 +574,7 @@ cmd('crontab', async (c) => {
   if (o.e) {
     let cur = ''; try { cur = readFile(RP, spool); } catch (e) { c.err(`no crontab for ${user} - using an empty one\n`); }
     for (;;) {
+      if (!c.term) return c.fail('crontab: no terminal; use crontab FILE or pipe into crontab -');
       const res = await c.term.edit('/tmp/crontab.' + hex(6), cur, 'vi');
       if (res == null) { c.err('crontab: no changes made to crontab\n'); return 0; }
       if (res === cur && tryResolve(RP, spool)) { c.err('crontab: no changes made to crontab\n'); return 0; }

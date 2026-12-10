@@ -386,7 +386,7 @@ function newShell(P, term, opts) {
   const home = opts.home || '/root';
   const user = P.user || 'root';
   const env = {
-    HOME: home, USER: user, LOGNAME: user, SHELL: opts.shell || '/bin/bash', PATH: P.uid === 0 ? '/root/.local/bin:/root/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin' : `${home}/.local/bin:${home}/bin:/usr/local/bin:/usr/bin`,
+    HOME: home, USER: user, LOGNAME: user, SHELL: opts.shell || '/bin/bash', PATH: P.uid === 0 ? '/root/.local/bin:/root/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin' : `${home}/.local/bin:${home}/bin:/usr/local/bin:/usr/bin:/usr/local/sbin:/usr/sbin`,
     TERM: 'xterm-256color', LANG: 'C.UTF-8', HOSTNAME: P.h.rt.hostname, PWD: P.cwd, SHLVL: String(opts.shlvl || 1), MAIL: '/var/spool/mail/' + user, HISTSIZE: '1000',
   };
   for (const k in env) { sh.vars.set(k, env[k]); sh.exp.add(k); }
@@ -1318,6 +1318,8 @@ async function execExternal(sh, words, io) {
   const path = findInPath(sh, name);
   if (!path) {
     io.stderr.write(`bash: ${name}: command not found\n`);
+    const hint = SIMHOOKS.notFoundHint && SIMHOOKS.notFoundHint(name);
+    if (hint) io.stderr.write(`(${hint})\n`);
     return 127;
   }
   let r;

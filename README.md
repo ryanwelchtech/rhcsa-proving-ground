@@ -20,12 +20,14 @@ The browser lab is a RHEL 10 simulator written in plain JavaScript. It has no se
 | Users | `useradd`, `usermod`, `chage`, `passwd`, `sudo`, `su`, password hashing and `/etc/login.defs` |
 | Services | systemd units, targets, timers, `journalctl`, cron and at, tuned, chrony |
 | Storage | Partitions, LVM (PV, VG and LV, including resize), XFS and ext4, swap, fstab, autofs and NFS |
-| Network | NetworkManager keyfiles and `nmcli`, firewalld, SSH with keys and host keys, httpd, a `dnf` repository and Flatpak |
+| Network | NetworkManager keyfiles and `nmcli`, `ip`, `ss`, firewalld, SSH with keys and host keys, `rsync`, `dig`, `host`, `nslookup`, `tracepath`, the net-tools commands (`ifconfig`, `netstat`, `route`), httpd, a `dnf` repository and Flatpak |
 | Boot | A GRUB menu with entry editing, `rd.break`, emergency mode, SELinux relabel and `grubby` |
 
 Every drill in the learning path can be run in a **practice terminal** that opens at the bottom of the page, with a **Run in terminal** button that types the solution at the shell prompt.
 
 The **Review** tab shows what to work on next. It ranks the ten EX200 objective groups using your graded exam tasks, the drills you have marked done, and the solutions you opened. It also lists the exam tasks you missed. Browser lab grades are recorded automatically; on your own VMs, paste the grading script's output on the exam page.
+
+Typing a Windows or Ubuntu habit such as `ipconfig`, `cls` or `apt` prints the RHEL command to use instead.
 
 Grading reuses the same check script as the VM grader. The lab saves its state in the browser (IndexedDB), so you can close the tab and continue later.
 

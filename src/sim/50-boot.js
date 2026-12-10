@@ -534,7 +534,7 @@ function buildHost(W, name, ip, o) {
   for (const f of ['/usr/share/doc/bash/README', '/usr/share/doc/chrony/README', '/usr/share/doc/openssh/README', '/usr/share/licenses/bash/COPYING']) putFile(P, f, `${f}\n`);
   for (const d of ['/usr/lib64/libc.so.6', '/usr/lib64/libselinux.so.1', '/usr/lib64/libsystemd.so.0']) bigFile(P, d, 2100000);
   // packages
-  for (const n of BASE_PKGS) { if (n === 'rpcbind' || (n === 'acl' && o.node === 'node1') || (n === 'bzip2' && o.node === 'node1') || (n === 'tar' && false)) continue; installPkg(h, W, n, { repo: 'anaconda' }); }
+  for (const n of BASE_PKGS) { if (n === 'rpcbind' || (n === 'bzip2' && o.node === 'node1') || (n === 'tar' && false)) continue; installPkg(h, W, n, { repo: 'anaconda' }); }
   for (const d of Object.keys(EXTRA_BINS)) for (const b of EXTRA_BINS[d]) if (!tryResolve(P, `${d}/${b}`)) { const r = createNode(P, `${d}/${b}`, 'f', 0o755, { d: STUB + b + '\n', sz: 60000 }, { noUmask: true }); r.n.c = 'bin_t'; }
   for (const u of Object.keys(TARGETS)) if (TARGETS[u]) putFile(P, '/usr/lib/systemd/system/' + u, TARGETS[u]);
   createNode(P, '/usr/lib/systemd/system/default.target', 'l', 0o777, { l: 'graphical.target' }, { noUmask: true });
@@ -609,14 +609,14 @@ function finishImage(W) {
 }
 function newLab() {
   const W = newWorld();
-  W.v = 2; W.created = now();
+  W.v = 2; W.ver = WORLD_VER; W.created = now();
   buildHost(W, 'node1', '10.0.10.11', { node: 'node1' });
   buildHost(W, 'node2', '10.0.10.12', { node: 'node2', extraDisks: true });
   finishImage(W);
   for (const n of Object.keys(W.hosts)) { W.hosts[n].rt = { up: false, mounts: [], swaps: [], ifaces: [], active: {}, failed: {}, procs: [], journal: [], bools: {}, selinux: 'Enforcing', hostname: n }; }
   return W;
 }
-function attachWorld(W) { for (const n of Object.keys(W.hosts)) Object.defineProperty(W.hosts[n], '_W', { value: W, enumerable: false, writable: true, configurable: true }); return W; }
+function attachWorld(W) { for (const n of Object.keys(W.hosts)) Object.defineProperty(W.hosts[n], '_W', { value: W, enumerable: false, writable: true, configurable: true }); if (SIMHOOKS.migrateWorld) SIMHOOKS.migrateWorld(W); return W; }
 
 // ---------- /proc and character devices ----------
 SIMHOOKS.charDev = (P, r) => {
