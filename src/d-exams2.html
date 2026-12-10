@@ -173,7 +173,7 @@ $ [ "$(id -u kate)" = 4101 ] && [ "$(id -u liam)" = 4102 ] && [ "$(id -u mia)" =
 ! visudo -cf /etc/sudoers.d/finance
 ! sudo -l -U kate
 $ s=$(sudo -l -U kate 2>/dev/null); echo "$s" | grep -q /usr/bin/systemctl && echo "$s" | grep -q /usr/bin/journalctl && ! echo "$s" | grep -Eq "NOPASSWD|\) ALL$"
-### node1 | 10 | Users | Ageing and locking
+### node1 | 10 | Users | Aging and locking
 ? The password of `kate` must be changed every 45 days, with 5 days of warning. Lock the password of `liam` without deleting the account.
 ! chage -M 45 -W 5 kate
 ! passwd -l liam

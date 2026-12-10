@@ -324,7 +324,7 @@ cmd('parted', async (c) => {
   c.out(`GNU Parted 3.6\nUsing ${devPath(c.h, name)}\nWelcome to GNU Parted! Type 'help' to view a list of commands.\n`);
   let changed = false;
   for (;;) {
-    const l = await c.term.readLine('(parted) ', { echo: true });
+    const l = await c.term.readLine('(parted) ', { echo: true, cont: true });
     if (l === null) break;
     const toks = l.trim().split(/\s+/).filter(Boolean);
     if (!toks.length) continue;
@@ -781,6 +781,7 @@ function doMount(c, spec, mp, type, opts, o) {
   let extra = FSOPTS[fs.type] || '';
   if (fs.type === 'vfat') {
     const uid = +((ol.find((x) => x.startsWith('uid=')) || 'uid=0').slice(4)); const gid = +((ol.find((x) => x.startsWith('gid=')) || 'gid=0').slice(4));
+    if (Number.isNaN(uid) || Number.isNaN(gid)) return `mount: ${mp}: wrong fs type, bad option, bad superblock on ${devPath(h, dev)}, missing codepage or helper program, or other error.\n       dmesg(1) may have more information after failed mount system call.`;
     m.vfat = { uid, gid };
     const root = W.ino[fs.root]; root.u = uid; root.g = gid; root.m = 0o755;
     extra = `${uid ? 'uid=' + uid + ',' : ''}${gid ? 'gid=' + gid + ',' : ''}` + extra;

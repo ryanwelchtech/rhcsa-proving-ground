@@ -792,10 +792,11 @@
     if (view === "exams") { renderExamPick(); renderExam(); }
     if (view === "commands") renderCommands();
     if (view === "setup") renderSetup();
-    if (view !== "path" && dockOpen) closeDock(true);
+    if (view !== "path" && view !== "commands" && dockOpen) closeDock(true);
     if (view === "lab") { putLabRoot($("#v-lab")); store.set("labexam", labToken); showLab(labToken); }
     if (view === "review") renderReview();
-    $("#dock-fab").hidden = !(view === "path" && hasSim);
+    $("#dock-fab").hidden = !((view === "path" || view === "commands") && hasSim);
+    $$(".cmd-term-note").forEach(function (n) { n.hidden = !hasSim; });
     document.body.classList.toggle("in-lab", view === "lab");
     refreshCounts();
     try { history.replaceState(null, "", "#" + token); } catch (e) {}

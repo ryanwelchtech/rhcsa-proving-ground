@@ -205,7 +205,7 @@ cmd('ls dir', async (c) => {
   const files = [], dirs = [];
   for (const t of targets) {
     let r;
-    try { r = resolve(P, t, !(long && !o.L && !o.H) || t.endsWith('/') || o.L || o.H); } catch (e) { c.err(`ls: cannot access '${t}': ${errmsg(e)}\n`); rc = 2; continue; }
+    try { r = resolve(P, t, !!(!(long && !o.L && !o.H) || t.endsWith('/') || o.L || o.H)); } catch (e) { c.err(`ls: cannot access '${t}': ${errmsg(e)}\n`); rc = 2; continue; }
     if (r.n.t === 'l' && !long) { const rr = tryResolve(P, t, true); if (rr) r = rr; }
     if (r.n.t === 'd' && !o.d) dirs.push([t, r]); else files.push([t, r]);
   }

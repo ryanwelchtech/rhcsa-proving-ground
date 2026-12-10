@@ -535,7 +535,7 @@ function buildHost(W, name, ip, o) {
   for (const d of ['/usr/lib64/libc.so.6', '/usr/lib64/libselinux.so.1', '/usr/lib64/libsystemd.so.0']) bigFile(P, d, 2100000);
   // packages
   for (const n of BASE_PKGS) { if (n === 'rpcbind' || (n === 'bzip2' && o.node === 'node1') || (n === 'tar' && false)) continue; installPkg(h, W, n, { repo: 'anaconda' }); }
-  for (const d of Object.keys(EXTRA_BINS)) for (const b of EXTRA_BINS[d]) if (!tryResolve(P, `${d}/${b}`)) { const r = createNode(P, `${d}/${b}`, 'f', 0o755, { d: STUB + b + '\n', sz: 60000 }, { noUmask: true }); r.n.c = 'bin_t'; }
+  for (const d of Object.keys(EXTRA_BINS)) for (const b of EXTRA_BINS[d]) if (!tryResolve(P, `${d}/${b}`)) { const r = createNode(P, `${d}/${b}`, 'f', SPECIAL_MODES[b] || 0o755, { d: STUB + b + '\n', sz: binSize(b) }, { noUmask: true }); r.n.c = 'bin_t'; }
   for (const u of Object.keys(TARGETS)) if (TARGETS[u]) putFile(P, '/usr/lib/systemd/system/' + u, TARGETS[u]);
   createNode(P, '/usr/lib/systemd/system/default.target', 'l', 0o777, { l: 'graphical.target' }, { noUmask: true });
   for (const t of Object.keys(ENABLED)) { mkdirP(P, `/etc/systemd/system/${t}.wants`, 0o755, true); for (const u of ENABLED[t]) { if (!tryResolve(P, '/usr/lib/systemd/system/' + u)) continue; createNode(P, `/etc/systemd/system/${t}.wants/${u}`, 'l', 0o777, { l: '/usr/lib/systemd/system/' + u }, { noUmask: true }); } }
@@ -736,7 +736,7 @@ async function bootHost(W, h, o) {
     k('*** Relabeling could take a very long time, depending on file', 4);
     k('*** system size and speed of hard drives.', 4);
     const c = { h, W, P };
-    // mount /boot so it is relabelled too
+    // mount /boot so it is relabeled too
     const bt = parseFstab(P).find((e) => e.mp === '/boot');
     if (bt) doMount(c, bt.spec, '/boot', bt.type, bt.opts);
     relabel(c, '/', { R: true, F: true });
@@ -944,6 +944,7 @@ SIMHOOKS.repl = async (sh, term, o) => {
       const t = src.trim();
       if (/^!!$/.test(t) && hist.length) { src = hist[hist.length - 1]; term.write(src + '\n'); }
       else if (/^!\d+$/.test(t)) { const e = hist[+t.slice(1) - 1]; if (!e) { term.write(`bash: ${t}: event not found\n`); continue; } src = e; term.write(src + '\n'); }
+      else if (/^![A-Za-z][^\s]*$/.test(t)) { const pre = t.slice(1); const e = [...hist].reverse().find((x) => x.startsWith(pre)); if (!e) { term.write(`bash: ${t}: event not found\n`); continue; } src = e; term.write(src + '\n'); }
       if (hist[hist.length - 1] !== src) hist.push(src);
       if (hist.length > 1000) hist.shift();
     }

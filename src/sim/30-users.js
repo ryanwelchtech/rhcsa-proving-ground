@@ -87,7 +87,7 @@ cmd('useradd adduser', async (c) => {
 });
 cmd('usermod', async (c) => {
   if (!needRoot(c)) return 1;
-  const { opts: o, rest } = getopt(c.args.slice(1), 'ugGsdcelLUpa', 'uid gid groups shell home comment expiredate login append lock unlock move-home');
+  const { opts: o, rest } = getopt(c.args.slice(1), 'ugGsdclep', 'uid gid groups shell home comment expiredate login');
   const name = rest[0];
   if (!name) return c.fail('Usage: usermod [options] LOGIN', 2);
   const P = c.P;
@@ -721,7 +721,9 @@ cmd('dmesg', async (c) => { const ents = SIMHOOKS.journalEntries(c.h).filter((e)
 // ---------- processes ----------
 function procList(h) { return SIMHOOKS.procs ? SIMHOOKS.procs(h) : []; }
 cmd('ps', async (c) => {
-  const a = c.args.slice(1);
+  const a = [];
+  for (const x of c.args.slice(1)) { const m = /^-([eAfFlHwy]+)o$/.exec(x); if (m) { for (const ch of m[1]) a.push('-' + ch); a.push('-o'); } else if (x === '--format') a.push('-o'); else if (x.startsWith('-o') && x.length > 2 && !x.startsWith('--')) { a.push('-o', x.slice(2)); } else a.push(x); }
+  { const ci = a.indexOf('-C'); if (ci >= 0) { const names = (a[ci + 1] || '').split(','); a.splice(ci, 2); c._cSel = names; } }
   const ps = procList(c.h);
   let sortKey = null;
   const sortArg = a.find((x) => x.startsWith('--sort'));
@@ -732,6 +734,7 @@ cmd('ps', async (c) => {
   let rows = ps.slice();
   if (pidSel) rows = rows.filter((p) => pidSel.includes(p.pid));
   if (userSel) rows = rows.filter((p) => p.user === userSel || String(p.uid) === userSel);
+  if (c._cSel) rows = rows.filter((p) => c._cSel.includes(p.cmd.split(' ')[0].split('/').pop().replace(/:$/, '')));
   if (sortKey) {
     const desc = sortKey.startsWith('-'); const k = sortKey.replace(/^[-+]/, '');
     const key = { '%cpu': 'cpu', pcpu: 'cpu', '%mem': 'mem', pmem: 'mem', pid: 'pid', rss: 'rss', ni: 'nice' }[k] || 'pid';
@@ -757,10 +760,10 @@ cmd('ps', async (c) => {
     for (const p of rows) c.out(`${pad(p.user.length > 8 ? p.user.slice(0, 7) + '+' : p.user, 8)} ${lpad(p.pid, 7)} ${lpad(p.ppid || 1, 7)} ${lpad(Math.round(p.cpu), 2)} ${strftime('%H:%M', p.start || c.h.rt.bootAt, tz)} ${pad(p.tty || '?', 8)} 00:00:00 ${p.cmd}\n`);
     return 0;
   }
-  if (a.includes('-e') || a.includes('-A') || bsd || a.includes('-el') || a.includes('-l')) {
+  if (a.includes('-e') || a.includes('-A') || bsd || a.includes('-el') || a.includes('-l') || c._cSel || pidSel || userSel) {
     if (a.includes('-l') || a.includes('-el')) { c.out('F S   UID     PID    PPID  C PRI  NI ADDR SZ WCHAN  TTY          TIME CMD\n'); for (const p of rows) c.out(`4 S ${lpad(p.uid || 0, 5)} ${lpad(p.pid, 7)} ${lpad(p.ppid || 1, 7)}  0 ${lpad(80 + (p.nice || 0), 3)} ${lpad(p.nice || 0, 3)} -  1000 -      ${pad(p.tty || '?', 8)} 00:00:00 ${p.cmd.split(' ')[0].split('/').pop()}\n`); return 0; }
     c.out('    PID TTY          TIME CMD\n');
-    for (const p of rows) c.out(`${lpad(p.pid, 7)} ${pad(p.tty || '?', 8)}     00:00:00 ${p.cmd.split(' ')[0].split('/').pop()}\n`);
+    for (const p of rows) c.out(`${lpad(p.pid, 7)} ${pad(p.tty || '?', 8)}     00:00:00 ${p.cmd.split(' ')[0].split('/').pop().replace(/:$/, '')}\n`);
     return 0;
   }
   c.out('    PID TTY          TIME CMD\n');
@@ -773,11 +776,13 @@ cmd('pgrep pidof', async (c) => {
   const { opts: o, rest } = getopt(c.args.slice(1), 'u', '');
   const pat = rest[0];
   let ps = procList(c.h).filter((p) => (c.prog === 'pidof' ? p.cmd.split(' ')[0].split('/').pop() === pat : (o.f ? new RegExp(pat).test(p.cmd) : new RegExp(pat).test(p.cmd.split(' ')[0].split('/').pop()))));
-  if (o.u) ps = ps.filter((p) => p.user === o.u);
+  if (o.x && pat) ps = ps.filter((p) => p.cmd.split(' ')[0].split('/').pop().replace(/:$/, '') === pat);
+  if (o.u) { const us = String(o.u).split(','); ps = ps.filter((p) => us.includes(p.user) || us.includes(String(p.uid))); }
+  if (o.c && c.prog === 'pgrep') { c.out(ps.length + '\n'); return ps.length ? 0 : 1; }
   if (!ps.length) return 1;
   if (o.o) ps = [ps.reduce((a, b) => (a.pid < b.pid ? a : b))];
   if (o.n) ps = [ps.reduce((a, b) => (a.pid > b.pid ? a : b))];
-  c.out(c.prog === 'pidof' ? ps.map((p) => p.pid).join(' ') + '\n' : ps.map((p) => (o.l ? `${p.pid} ${p.cmd.split(' ')[0].split('/').pop()}` : p.pid)).join('\n') + '\n');
+  c.out(c.prog === 'pidof' ? ps.map((p) => p.pid).join(' ') + '\n' : ps.map((p) => (o.a ? `${p.pid} ${p.cmd}` : o.l ? `${p.pid} ${p.cmd.split(' ')[0].split('/').pop().replace(/:$/, '')}` : p.pid)).join('\n') + '\n');
   return 0;
 });
 function killPid(c, pid, sig) {

@@ -98,7 +98,11 @@
       return new Promise((resolve, reject) => {
         this.pending = { prompt: prompt || '', echo: o.echo !== false, buf: '', pos: 0, hist: o.history || null, hi: o.history ? o.history.length : 0, complete: o.complete || null, repl: !!o.history, stdin: !!o.stdin, resolve, reject, tabs: 0 };
         this.render();
-        if (this.typeahead.length) { const l = this.typeahead.shift(); this.pending.buf = l; this.pending.pos = l.length; this.enter(); }
+        // Pasted lines never answer a password or a yes/no question; they wait for the next shell prompt.
+        // Only the shell, its continuation lines and programs reading stdin take pasted lines.
+        const own = !(o.history || o.stdin || o.cont || prompt === '> ');
+        if (own) this.render();
+        else if (this.typeahead.length) { const l = this.typeahead.shift(); this.pending.buf = l; this.pending.pos = l.length; this.enter(); }
         else if (this.partial) { this.pending.buf = this.partial; this.pending.pos = this.partial.length; this.partial = ''; this.render(); }
       });
     }

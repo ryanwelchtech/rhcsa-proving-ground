@@ -1,6 +1,6 @@
 # RHCSA Proving Ground
 
-Hands-on practice for the Red Hat Certified System Administrator exam (EX200, RHEL 10). Six graded mock exams, a fourteen-module learning path and a command-flag reference, in one static page.
+Hands-on practice for the Red Hat Certified System Administrator exam (EX200, RHEL 10). Six graded mock exams, a fourteen-module learning path with 166 hands-on drills, and a command-flag reference, in one static page.
 
 You can run the labs in either of two ways:
 
@@ -23,7 +23,7 @@ The browser lab is a RHEL 10 simulator written in plain JavaScript. It has no se
 | Network | NetworkManager keyfiles and `nmcli`, `ip`, `ss`, firewalld, SSH with keys and host keys, `rsync`, `dig`, `host`, `nslookup`, `tracepath`, the net-tools commands (`ifconfig`, `netstat`, `route`), httpd, a `dnf` repository and Flatpak |
 | Boot | A GRUB menu with entry editing, `rd.break`, emergency mode, SELinux relabel and `grubby` |
 
-Every drill in the learning path can be run in a **practice terminal** that opens at the bottom of the page, with a **Run in terminal** button that types the solution at the shell prompt.
+Each module has 10 to 16 drills, roughly one for every command it lists. Every drill can be run in a **practice terminal** that opens at the bottom of the page, with a **Run in terminal** button that types the solution at the shell prompt. The same terminal is available on the Command flags page, so you can try each flag as you read it. Pasted lines never answer a password or yes/no prompt; they wait until you have typed the answer.
 
 The **Review** tab shows what to work on next. It ranks the ten EX200 objective groups using your graded exam tasks, the drills you have marked done, and the solutions you opened. It also lists the exam tasks you missed. Browser lab grades are recorded automatically; on your own VMs, paste the grading script's output on the exam page.
 

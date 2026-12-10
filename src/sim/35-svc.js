@@ -68,7 +68,7 @@ function isActive(h, name) { return !!h.rt.active[name]; }
 function jrn(h, ident, msg, o) { SIMHOOKS.journal(h, Object.assign({ ident, msg, prio: 6 }, o || {})); }
 function newPid(h) { return h.rt.nextPid++; }
 function addProc(h, cmdline, o) { const p = Object.assign({ pid: newPid(h), ppid: 1, user: 'root', uid: 0, cmd: cmdline, cpu: 0, mem: 0.3, nice: 0, tty: '?', start: now(), stat: 'Ss' }, o || {}); h.rt.procs.push(p); return p; }
-function unitDesc(u, name) { return (u && iniGet(u.S, 'Unit', 'Description')) || name; }
+function unitDesc(u, name) { return (u && u.S && iniGet(u.S, 'Unit', 'Description')) || name; }
 
 // AVC logging + setroubleshoot
 function avc(h, W, d) {
@@ -88,7 +88,7 @@ function avc(h, W, d) {
 }
 SIMHOOKS.avc = avc;
 
-// ---------- service behaviours ----------
+// ---------- service behaviors ----------
 const SVCB = {};
 function svc(names, def) { for (const n of names.split(' ')) SVCB[n] = def; }
 function httpdConfig(h, W) {
@@ -347,9 +347,10 @@ function disableUnit(h, W, name, out) {
   for (const a of (inst.Alias || []).join(' ').split(/\s+/).filter(Boolean)) { const lp = `/etc/systemd/system/${a}`; if (tryResolve(P, lp, false)) { unlinkNode(P, lp); out.push(`Removed '${lp}'.`); } }
   return null;
 }
-function timerNext(u) {
+function timerNext(u, tz) {
   const cal = iniGet(u.S, 'Timer', 'OnCalendar');
   const t = now();
+  if (cal) { const n = calNormalize(cal); const nx = n && calNextLocal(n, t, tz || 'UTC'); if (nx) return nx; }
   if (!cal) { const s = iniGet(u.S, 'Timer', 'OnUnitActiveSec') || iniGet(u.S, 'Timer', 'OnBootSec') || '15min'; const m = /(\d+)\s*(s|sec|min|m|h|hour)?/.exec(s); const mult = { s: 1000, sec: 1000, min: 60000, m: 60000, h: 3600000, hour: 3600000 }[m && m[2] || 's']; return t + (m ? +m[1] * mult : 900000); }
   let m;
   if ((m = /\*:0?\/(\d+)/.exec(cal) || /\*:\*:0\/(\d+)/.exec(cal))) { const step = +m[1] * 60000; return Math.ceil((t + 1) / step) * step; }
@@ -379,7 +380,7 @@ async function unitStatus(c, name) {
   if (a) s += `     Active: ${c.stdout.isTTY ? '\x1b[0;1;32m' : ''}active (${a.sub})${c.stdout.isTTY ? '\x1b[0m' : ''} since ${since(a.since)}\n`;
   else if (f) s += `     Active: ${c.stdout.isTTY ? '\x1b[0;1;31m' : ''}failed${c.stdout.isTTY ? '\x1b[0m' : ''} (Result: ${f.reason}) since ${since(f.since)}\n`;
   else s += `     Active: inactive (dead)${h.rt.ran && h.rt.ran[name] ? ` since ${since(h.rt.ran[name])}` : ''}\n`;
-  if (/\.timer$/.test(name) && a) { const nx = timerNext(u); s += `    Trigger: ${strftime('%a %Y-%m-%d %H:%M:%S %Z', nx, tz)}; ${fmtLeft(nx - now())} left\n   Triggers: ● ${iniGet(u.S, 'Timer', 'Unit') || name.replace(/\.timer$/, '.service')}\n`; }
+  if (/\.timer$/.test(name) && a) { const nx = timerNext(u, tz); s += `    Trigger: ${strftime('%a %Y-%m-%d %H:%M:%S %Z', nx, tz)}; ${fmtLeft(nx - now())} left\n   Triggers: ● ${iniGet(u.S, 'Timer', 'Unit') || name.replace(/\.timer$/, '.service')}\n`; }
   if (a && a.pid) {
     const ps = h.rt.procs.filter((p) => p.unit === name);
     s += `   Main PID: ${a.pid} (${basename(ps[0] ? ps[0].cmd.split(' ')[0] : name)})\n      Tasks: ${ps.length}\n     Memory: ${(2 + ps.length * 1.3).toFixed(1)}M\n        CPU: ${ps.some((p) => p.cpu > 50) ? Math.floor((now() - a.since) / 1000) + 's' : '41ms'}\n     CGroup: /system.slice/${name}\n`;
@@ -508,7 +509,7 @@ cmd('systemctl', async (c) => {
     case 'list-timers': {
       const tz = tzOf(h, c.P);
       const ts = [...allUnitFiles(h, W).keys()].filter((n) => n.endsWith('.timer') && isActive(h, n) && (!units.length || units.includes(n)));
-      const rows = ts.map((n) => { const u = findUnit(h, W, n); const nx = timerNext(u); return [strftime('%a %Y-%m-%d %H:%M:%S %Z', nx, tz), fmtLeft(nx - now()), '-', '-', n, iniGet(u.S, 'Timer', 'Unit') || n.replace(/\.timer$/, '.service')]; });
+      const rows = ts.map((n) => { const u = findUnit(h, W, n); const nx = timerNext(u, tz); return [strftime('%a %Y-%m-%d %H:%M:%S %Z', nx, tz), fmtLeft(nx - now()), '-', '-', n, iniGet(u.S, 'Timer', 'Unit') || n.replace(/\.timer$/, '.service')]; });
       const hdr = ['NEXT', 'LEFT', 'LAST', 'PASSED', 'UNIT', 'ACTIVATES'];
       const w = hdr.map((x, i) => Math.max(x.length, ...rows.map((r) => r[i].length)));
       c.out(hdr.map((x, i) => pad(x, w[i])).join(' ').trimEnd() + '\n');
@@ -535,7 +536,7 @@ cmd('systemctl', async (c) => {
       if (all) names = names.concat([...allUnitFiles(h, W).keys()]);
       names = [...new Set(names)].sort();
       if (type) names = names.filter((n) => n.endsWith('.' + type));
-      const state = kv.state; if (state) names = names.filter((n) => (state === 'failed' ? !!h.rt.failed[n] : state === 'running' ? isActive(h, n) && h.rt.active[n].sub === 'running' : state === 'active' ? isActive(h, n) : true));
+      const state = kv.state || (flags.has('--failed') ? 'failed' : null); if (state) names = names.filter((n) => (state === 'failed' ? !!h.rt.failed[n] : state === 'running' ? isActive(h, n) && h.rt.active[n].sub === 'running' : state === 'active' ? isActive(h, n) : true));
       if (units.length) names = names.filter((n) => units.some((u) => globMatch(words[0], n) || n === u));
       const rows = names.map((n) => { const u = findUnit(h, W, n); const a2 = h.rt.active[n]; const f = h.rt.failed[n]; return [n, u ? 'loaded' : 'not-found', a2 ? 'active' : f ? 'failed' : 'inactive', a2 ? a2.sub : f ? 'failed' : 'dead', unitDesc(u, n)]; });
       const w0 = Math.max(4, ...rows.map((r) => r[0].length)) + 2;

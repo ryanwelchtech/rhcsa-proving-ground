@@ -545,7 +545,7 @@ function httpdServe(t, W, port, path, fromIp) {
   const full = normPath(docroot + '/' + rel);
   const deny = (code, ctxN, real) => {
     if (ctxN) avc(t, W, { comm: 'httpd', exe: '/usr/sbin/httpd', perm: ctxN.t === 'd' ? 'getattr' : 'read', path: real, ino: 1, sdomain: 'httpd_t', tctx: fullCtx(ctxN), tclass: ctxN.t === 'd' ? 'dir' : 'file' });
-    jrn(t, 'httpd', `[core:error] [pid ${1000 + Math.floor(RAND() * 9000)}] (13)Permission denied: [client ${fromIp}] AH00035: access to ${rel} denied (filesystem path '${real}') because search permissions are missing on a component of the path`, { prio: 3 });
+    jrn(t, 'httpd', `[core:error] [pid ${1000 + Math.floor(RAND() * 9000)}] (13)Permission denied: [client ${fromIp}] ${ctxN && ctxN.t === 'd' ? `AH00035: access to ${rel} denied (filesystem path '${real || full}') because search permissions are missing on a component of the path` : `AH00132: file permissions deny server access: ${real || full}`}`, { prio: 3 });
     return { code: code || 403, body: `<!DOCTYPE HTML PUBLIC "-//IETF//DTD HTML 2.0//EN">\n<html><head>\n<title>403 Forbidden</title>\n</head><body>\n<h1>Forbidden</h1>\n<p>You don't have permission to access this resource.</p>\n</body></html>\n`, server: 'Apache/2.4.62 (Red Hat Enterprise Linux)' };
   };
   // directory access rules: need <Directory> granting for paths outside /var/www
@@ -732,7 +732,7 @@ async function sshConnect(c, o, purpose) {
     let accept = shc === 'no' || shc === 'accept-new' || shc === 'off';
     if (!accept) {
       if (batch || !c.term || !c.stdin.isTTY) return { err: 'Host key verification failed.', rc: 255 };
-      const ans = await c.term.readLine(`The authenticity of host '${host} (${t.ip})' can't be established.\nED25519 key fingerprint is ${fingerprint(th.hostKeyBlob)}.\nThis key is not known by any other names.\nAre you sure you want to continue connecting (yes/no/[fingerprint])? `, { echo: true });
+      const ans = await c.term.readLine(`The authenticity of host '${host} (${t.ip})' can't be established.\nED25519 key fingerprint is ${fingerprint(th.hostKeyBlob)}.\nThis key is not known by any other names.\nAre you sure you want to continue connecting (yes/no/[fingerprint])? `, { echo: true, ask: true });
       if (ans === null || !/^yes$/i.test(ans.trim())) return { err: 'Host key verification failed.', rc: 255 };
       accept = true;
     }
@@ -818,7 +818,7 @@ cmd('ssh-copy-id', async (c) => {
   const t = SIMHOOKS.netHost(c.h, o.host, c.P);
   if (t && t.h) { const TP0 = rootCtx(c.W, t.h); const tu0 = userByName(TP0, tgtUser); if (tu0) { const ex = tryResolve(TP0, `${tu0.home}/.ssh/authorized_keys`); if (ex && (ex.n.d || '').includes(pub.split(' ')[1])) { c.err(`/usr/bin/ssh-copy-id: INFO: attempting to log in with the new key(s), to filter out any that are already installed\n\n/usr/bin/ssh-copy-id: WARNING: All keys were skipped because they already exist on the remote system.\n\t\t(if you think this is a mistake, you may want to use -f option)\n\n`); return 0; } } }
   c.err('/usr/bin/ssh-copy-id: INFO: attempting to log in with the new key(s), to filter out any that are already installed\n/usr/bin/ssh-copy-id: INFO: 1 key(s) remain to be installed -- if you are prompted now it is to install the new keys\n');
-  o.ident = ['/nonexistent'];
+  // log in the normal way (existing keys first, then a password) to install the new key
   const r = await sshConnect(c, o, 'copy');
   if (r.err != null) { if (r.err) c.err(r.err + '\n'); return 1; }
   const TP = rootCtx(c.W, r.target);
@@ -864,6 +864,10 @@ cmd('sshd', async (c) => {
 });
 
 // ---------- packages ----------
+// A spread of realistic binary sizes (8 KiB to about 250 KiB), stable per name.
+// Programs that ship with SUID or SGID set on RHEL.
+const SPECIAL_MODES = { passwd: 0o4755, su: 0o4755, sudo: 0o4111, mount: 0o4755, umount: 0o4755, chage: 0o4755, gpasswd: 0o4755, newgrp: 0o4755, crontab: 0o4755, at: 0o4755, chfn: 0o4755, chsh: 0o4755, pkexec: 0o4755, fusermount3: 0o4755, unix_chkpwd: 0o4755, pam_timestamp_check: 0o4755, write: 0o2755 };
+function binSize(b) { let x = 7; for (const ch of b) x = (x * 31 + ch.charCodeAt(0)) >>> 0; return 8000 + (x % 240000); }
 const PKGS = {};
 function pkg(name, repo, o) { PKGS[name] = Object.assign({ name, repo, ver: '1.0-1.el10', arch: 'x86_64', bins: [], sbins: [], units: [], files: {}, deps: [], summary: name, size: 120 }, o || {}); }
 function unitText(desc, exec, o) { o = o || {}; return `[Unit]\nDescription=${desc}\n${o.after ? `After=${o.after}\n` : 'After=network.target\n'}${o.unitExtra || ''}\n[Service]\nType=${o.type || 'simple'}\n${o.env ? `EnvironmentFile=-${o.env}\n` : ''}ExecStart=${exec}\n${o.svcExtra || ''}\n[Install]\nWantedBy=${o.wanted || 'multi-user.target'}\n`; }
@@ -1075,7 +1079,7 @@ function installPkg(h, W, name, o) {
   const p = PKGS[name]; if (!p) return;
   const P = rootCtx(W, h);
   h.pkgs[name] = { ver: p.ver, repo: o && o.repo || p.repo, at: now() };
-  const mk = (dir, b) => { const path = `${dir}/${b}`; if (!tryResolve(P, path, false)) { const r = createNode(P, path, 'f', 0o755, { d: STUB + b + '\n', sz: 50000 + (b.length * 7919) % 400000 }, { noUmask: true }); r.n.c = { httpd: 'httpd_exec_t', sshd: 'sshd_exec_t', chronyd: 'chronyd_exec_t', crond: 'crond_exec_t' }[b] || 'bin_t'; } };
+  const mk = (dir, b) => { const path = `${dir}/${b}`; if (!tryResolve(P, path, false)) { const r = createNode(P, path, 'f', SPECIAL_MODES[b] || 0o755, { d: STUB + b + '\n', sz: binSize(b) }, { noUmask: true }); if (b === 'write') r.n.g = 5; r.n.c = { httpd: 'httpd_exec_t', sshd: 'sshd_exec_t', chronyd: 'chronyd_exec_t', crond: 'crond_exec_t' }[b] || 'bin_t'; } };
   for (const b of p.bins) mk('/usr/bin', b);
   for (const b of p.sbins) mk('/usr/sbin', b);
   for (const u of p.units) { if (!UNITFILES[u]) continue; const path = `/usr/lib/systemd/system/${u}`; if (!tryResolve(P, path)) { const r = writeFile(P, path, UNITFILES[u]); r.n.m = 0o644; r.n.c = 'systemd_unit_file_t'; } }
@@ -1171,6 +1175,7 @@ async function dnfRun(c) {
   if (['install', 'remove', 'erase', 'update', 'upgrade', 'makecache', 'groupinstall', 'reinstall', 'clean', 'config-manager'].includes(verb) && c.P.uid !== 0) return c.fail('Error: This command has to be run with superuser privileges (under the root user on most systems).');
   if (verb === 'config-manager') {
     const sub = rest[0];
+    { const ai = a.indexOf('--add-repo'); if (ai >= 0 && a[ai + 1]) kv['add-repo'] = a[ai + 1]; }
     const url = kv['add-repo'] || (sub === 'addrepo' ? (kv['from-repofile'] || (kv.set && kv.set.replace(/^baseurl=/, ''))) : null);
     const sets = a.filter((x) => /^--set=/.test(x)).map((x) => x.slice(6));
     const base = sets.find((x) => x.startsWith('baseurl=')); const id = (sets.find((x) => x.startsWith('id=')) || '').slice(3);

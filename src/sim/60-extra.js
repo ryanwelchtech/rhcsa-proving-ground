@@ -7,7 +7,7 @@ pkg('net-tools', 'BaseOS', { ver: '2.0-0.69.20160912git.el10', sbins: ['ifconfig
 // sandbox drills run before any repository is configured.
 const ADDED_PKGS = ['net-tools', 'acl', 'policycoreutils-python-utils', 'texinfo'];
 for (const n of ADDED_PKGS) if (!BASE_PKGS.includes(n)) BASE_PKGS.push(n);
-const WORLD_VER = 2;
+const WORLD_VER = 3;
 // Labs saved in a browser before a package was added get it on their next load.
 SIMHOOKS.migrateWorld = (W) => {
   if ((W.ver || 1) >= WORLD_VER) return;
@@ -18,6 +18,7 @@ SIMHOOKS.migrateWorld = (W) => {
     if (!h.rt || !h.rt.mounts || !h.rt.mounts.some((m) => m.mp === '/')) { done = false; continue; }
     for (const p of ADDED_PKGS) if (!h.pkgs[p]) installPkg(h, W, p, { repo: 'anaconda' });
     if (SIMHOOKS.addMissingBins) SIMHOOKS.addMissingBins(W, h);
+    { const P = rootCtx(W, h); for (const d of ['/usr/bin', '/usr/sbin']) for (const [b, m] of Object.entries(SPECIAL_MODES)) { const r = tryResolve(P, `${d}/${b}`, false); if (r && r.n.t === 'f' && (r.n.m & 0o7777) === 0o755) { r.n.m = m; if (b === 'write') r.n.g = 5; } } }
     h.ver = WORLD_VER;
   }
   if (done) W.ver = WORLD_VER;
@@ -521,8 +522,10 @@ cmd('systemd-analyze', async (c) => {
     for (const spec of a.slice(1).filter((x) => !x.startsWith('-'))) {
       const n = calNormalize(spec);
       if (!n) { c.err(`Failed to parse calendar specification '${spec}': Invalid argument\n`); rc = 1; continue; }
-      const next = calNext(n, new Date(now()));
-      c.out(`  Original form: ${spec}\nNormalized form: ${n}\n${next ? `    Next elapse: ${fmtWhen(next)} UTC\n       From now: ${fromNow(next)}\n` : ''}\n`);
+      const tz = tzOf(c.h, c.P);
+      const nx = calNextLocal(n, now(), tz); const next = nx ? new Date(nx) : null;
+      const utcLine = next && strftime('%Z', nx, tz) !== 'UTC' ? `       (in UTC): ${fmtWhen(next)} UTC\n` : '';
+      c.out(`  Original form: ${spec}\nNormalized form: ${n}\n${next ? `    Next elapse: ${strftime('%a %Y-%m-%d %H:%M:%S %Z', nx, tz)}\n${utcLine}       From now: ${fromNow(next)}\n` : ''}\n`);
     }
     return rc;
   }
@@ -544,6 +547,8 @@ function calNormalize(spec) {
   return (dow ? dow + ' ' : '') + date + ' ' + time;
 }
 function calField(v, x) { if (v === '*') return true; return v.split(',').some((p) => { if (p.includes('/')) { const [b, st] = p.split('/'); const base = b === '*' ? 0 : +b; return x >= base && (x - base) % +st === 0; } if (p.includes('..')) { const [lo, hi] = p.split('..').map(Number); return x >= lo && x <= hi; } return +p === x; }); }
+// Next match in the host's local wall time, returned as epoch ms.
+function calNextLocal(norm, fromMs, tz) { const off = tzOffset(fromMs, tz); const r = calNext(norm, new Date(fromMs + off * 60000)); if (!r) return null; const off2 = tzOffset(r.getTime() - off * 60000, tz); return r.getTime() - off2 * 60000; }
 function calNext(norm, from) {
   const parts = norm.split(' '); let dow = null; if (parts.length === 3) dow = parts.shift();
   const [y, mo, d] = parts[0].split('-'); const [hh, mm, ss] = parts[1].split(':');
@@ -669,7 +674,7 @@ PKGS.systemd.bins.push('runlevel');
 SIMHOOKS.addMissingBins = (W, only) => {
   for (const n of Object.keys(W.hosts)) {
     const h = W.hosts[n]; if (only && h !== only) continue; const P = rootCtx(W, h);
-    for (const p of Object.keys(h.pkgs)) { const pk = PKGS[p]; if (!pk) continue; for (const [dir, list] of [['/usr/bin', pk.bins], ['/usr/sbin', pk.sbins]]) for (const b of list) if (!tryResolve(P, `${dir}/${b}`, false)) { const r = createNode(P, `${dir}/${b}`, 'f', 0o755, { d: STUB + b + '\n', sz: 60000 }, { noUmask: true }); r.n.c = 'bin_t'; } }
+    for (const p of Object.keys(h.pkgs)) { const pk = PKGS[p]; if (!pk) continue; for (const [dir, list] of [['/usr/bin', pk.bins], ['/usr/sbin', pk.sbins]]) for (const b of list) if (!tryResolve(P, `${dir}/${b}`, false)) { const r = createNode(P, `${dir}/${b}`, 'f', SPECIAL_MODES[b] || 0o755, { d: STUB + b + '\n', sz: binSize(b) }, { noUmask: true }); r.n.c = 'bin_t'; } }
   }
 };
 cmd('nohup', async (c) => {
@@ -740,3 +745,201 @@ cmd('pmap pwdx', async (c) => {
   for (const pid of pids) { const p = procList(c.h).find((x) => x.pid === +pid); if (!p) { if (c.prog === 'pwdx') c.err(`${pid}: No such process\n`); rc = 1; continue; } if (c.prog === 'pwdx') c.out(`${pid}: ${p.cwd || '/'}\n`); else c.out(`${pid}:   ${p.cmd}\n000055d4a3c00000    132K r-x-- ${basename(String(p.cmd).split(' ')[0])}\n00007f3c1a000000   2048K r-x-- libc.so.6\n00007ffd5a9d1000    132K rw---   [ stack ]\n total             2312K\n`); }
   return rc;
 });
+
+// ---------- scp -r, useradd --help, dnf repoinfo, flatpak remote-ls ----------
+{
+  const scp0 = CMDS.scp;
+  cmd('scp', async (c) => {
+    const a = c.args.slice(1);
+    const recursive = a.some((x) => /^-[A-Za-z]*r[A-Za-z]*$/.test(x));
+    const paths = []; for (let i = 0; i < a.length; i++) { if (['-o', '-P', '-i'].includes(a[i])) { i++; continue; } if (!a[i].startsWith('-')) paths.push(a[i]); }
+    const rem = (s) => /^(?:[^@/:]+@)?[^/:]+:/.test(s);
+    if (paths.length >= 2) {
+      const dst = paths[paths.length - 1];
+      const dirs = paths.slice(0, -1).filter((s) => !rem(s) && (tryResolve(c.P, s, true) || {}).n && tryResolve(c.P, s, true).n.t === 'd');
+      if (dirs.length && !recursive) { for (const d of dirs) c.err(`scp: ${d}: not a regular file\n`); return 1; }
+      if (dirs.length) {
+        const quiet = { stdin: new StrReader(''), stdout: { write: () => {} }, stderr: c.io.stderr };
+        let rc = 0;
+        for (const s of paths.slice(0, -1)) {
+          const isDir = dirs.includes(s);
+          if (!isDir) { const r = await scp0(Object.assign({}, c, { args: ['scp', s, dst] })); if (r) rc = 1; continue; }
+          if (rem(dst)) {
+            const hp = dst.slice(0, dst.indexOf(':')), rp = dst.slice(dst.indexOf(':') + 1) || '.';
+            const exists = (await runCommand(subshell(c.sh), ['ssh', hp, 'test', '-d', rp], quiet, [])) === 0;
+            const from = exists ? s.replace(/\/+$/, '') : s.replace(/\/+$/, '') + '/';
+            if (await runCommand(subshell(c.sh), ['rsync', '-a', from, dst], quiet, [])) rc = 1;
+          } else if (await runCommand(subshell(c.sh), ['cp', '-rp', s, dst], c.io, [])) rc = 1;
+        }
+        return rc;
+      }
+    }
+    return scp0(c);
+  });
+}
+{
+  const ua0 = CMDS.useradd;
+  const help = `Usage: useradd [options] LOGIN
+       useradd -D
+       useradd -D [options]
+
+Options:
+      --badname                 do not check for bad names
+  -b, --base-dir BASE_DIR       base directory for the home directory of the
+                                new account
+      --btrfs-subvolume-home    use BTRFS subvolume for home directory
+  -c, --comment COMMENT         GECOS field of the new account
+  -d, --home-dir HOME_DIR       home directory of the new account
+  -D, --defaults                print or change default useradd configuration
+  -e, --expiredate EXPIRE_DATE  expiration date of the new account
+  -f, --inactive INACTIVE       password inactivity period of the new account
+  -F, --add-subids-for-system   add entries to sub[ud]id even when adding a system user
+  -g, --gid GROUP               name or ID of the primary group of the new
+                                account
+  -G, --groups GROUPS           list of supplementary groups of the new
+                                account
+  -h, --help                    display this help message and exit
+  -k, --skel SKEL_DIR           use this alternative skeleton directory
+  -K, --key KEY=VALUE           override /etc/login.defs defaults
+  -l, --no-log-init             do not add the user to the lastlog and
+                                faillog databases
+  -m, --create-home             create the user's home directory
+  -M, --no-create-home          do not create the user's home directory
+  -N, --no-user-group           do not create a group with the same name as
+                                the user
+  -o, --non-unique              allow to create users with duplicate
+                                (non-unique) UID
+  -p, --password PASSWORD       encrypted password of the new account
+  -r, --system                  create a system account
+  -R, --root CHROOT_DIR         directory to chroot into
+  -P, --prefix PREFIX_DIR       prefix directory where are located the /etc/* files
+  -s, --shell SHELL             login shell of the new account
+  -u, --uid UID                 user ID of the new account
+  -U, --user-group              create a group with the same name as the user
+  -Z, --selinux-user SEUSER     use a specific SEUSER for the SELinux user mapping
+      --selinux-range SERANGE   use a specific MLS range for the SELinux user mapping
+
+`;
+  cmd('useradd adduser', async (c) => { if (c.args.includes('--help') || c.args.includes('-h')) { c.out(help); return 0; } return ua0(c); });
+}
+{
+  const dnf0 = CMDS.dnf;
+  cmd('dnf yum', async (c) => {
+    const verb = c.args.slice(1).find((x) => !x.startsWith('-'));
+    if (verb !== 'repoinfo') return dnf0(c);
+    const want = c.args.slice(1).filter((x) => !x.startsWith('-') && x !== 'repoinfo');
+    const list = repoConfigs(c.h, c.W).filter((r) => r.enabled && (!want.length || want.includes(r.id)));
+    if (!list.length) { c.err('No repositories available\n'); return 0; }
+    const out = list.map((r) => {
+      const kind = /appstream/i.test(r.id + ' ' + (r.baseurl || '')) ? 'AppStream' : 'BaseOS';
+      const n = Object.values(PKGS).filter((p) => p.repo === kind).length;
+      return `Repo-id            : ${r.id}\nRepo-name          : ${r.name}\nRepo-status        : enabled\nRepo-revision      : 1733400000\nRepo-updated       : Thu 05 Dec 2024 12:00:00 PM UTC\nRepo-pkgs          : ${n}\nRepo-available-pkgs: ${n}\nRepo-size          : ${(n * 1.7).toFixed(1)} M\nRepo-baseurl       : ${r.baseurl || ''}\nRepo-expire        : 172,800 second(s) (last: Thu 05 Dec 2024 12:00:00 PM UTC)\nRepo-filename      : /etc/yum.repos.d/${r.file || r.id + '.repo'}\n`;
+    });
+    c.out(out.join('\n'));
+    return 0;
+  });
+}
+{
+  const fp0 = CMDS.flatpak;
+  cmd('flatpak', async (c) => {
+    const a = c.args.slice(1); const rest = a.filter((x) => !x.startsWith('-'));
+    if (rest[0] !== 'remote-ls') return fp0(c);
+    const remote = rest[1];
+    const user = a.includes('--user');
+    if (!remote) return c.fail('error: REMOTE must be specified', 1);
+    if (!fpStore(c, user).remotes[remote] && !(!user && Object.keys(fpStore(c, true).remotes).includes(remote))) return c.fail(`error: Remote "${remote}" not found${user ? '' : '\nhint: Use --user to list a remote added with --user'}`, 1);
+    const net = httpGet(c, 'https://dl.flathub.org/repo/');
+    if (net.err) return c.fail(`error: Unable to load summary from remote ${remote}: Couldn't resolve host name`, 1);
+    if (c.stdout.isTTY) c.out('Name                     Application ID                     Version   Branch\n');
+    for (const [id, [name, ver]] of Object.entries(FLATAPPS)) c.out(c.stdout.isTTY ? `${pad(name, 24)} ${pad(id, 34)} ${pad(ver, 9)} stable\n` : `${name}\t${id}\t${ver}\tstable\n`);
+    return 0;
+  });
+}
+
+// ---------- rpm -qc config files, gpg-pubkey, dnf group info, ps -Z ----------
+const PKG_CONFIGS = {
+  chrony: ['/etc/chrony.conf', '/etc/chrony.keys', '/etc/sysconfig/chronyd'],
+  'openssh-server': ['/etc/ssh/sshd_config', '/etc/sysconfig/sshd'], 'openssh-clients': ['/etc/ssh/ssh_config'],
+  httpd: ['/etc/httpd/conf/httpd.conf', '/etc/httpd/conf.d/welcome.conf', '/etc/sysconfig/httpd'],
+  rsyslog: ['/etc/rsyslog.conf', '/etc/sysconfig/rsyslog'], cronie: ['/etc/sysconfig/crond'], crontabs: ['/etc/crontab'],
+  autofs: ['/etc/auto.master', '/etc/auto.misc', '/etc/autofs.conf'], 'nfs-utils': ['/etc/nfs.conf', '/etc/nfsmount.conf'],
+  setup: ['/etc/exports', '/etc/group', '/etc/hosts', '/etc/passwd', '/etc/services', '/etc/shells'],
+  sudo: ['/etc/sudoers'], tuned: ['/etc/tuned/tuned-main.conf'], firewalld: ['/etc/sysconfig/firewalld'], 'shadow-utils': ['/etc/default/useradd', '/etc/login.defs'],
+};
+const GPG_KEYS = ['gpg-pubkey-fd431d51-4ae0493b', 'gpg-pubkey-5a6340b3-6229229e'];
+{
+  const rpm0 = CMDS.rpm;
+  cmd('rpm rpmquery', async (c) => {
+    const a = c.args.slice(1);
+    const opts = a.filter((x) => /^-[^-]/.test(x)).join('').replace(/-/g, '');
+    const names = a.filter((x) => !x.startsWith('-'));
+    if (a.includes('--import')) {
+      for (const f of names) if (!tryResolve(c.P, f, true)) return c.fail(`error: ${f}: import read failed(2).`);
+      if (c.P.uid !== 0) return c.fail('error: cannot open Packages database in /var/lib/rpm');
+      c.h.gpgKeys = Array.from(new Set((c.h.gpgKeys || GPG_KEYS.slice()).concat(names.length ? [] : [])));
+      return 0;
+    }
+    const q = a.some((x) => /^-q|^--query/.test(x));
+    if (q && names.includes('gpg-pubkey') && !opts.includes('f')) {
+      for (const k of c.h.gpgKeys || GPG_KEYS) c.out(opts.includes('i') ? `Name        : gpg-pubkey\nVersion     : ${k.split('-')[2]}\nRelease     : ${k.split('-')[3]}\nSummary     : Red Hat, Inc. (release key) <security@redhat.com> public key\n\n` : k + '\n');
+      return 0;
+    }
+    if (q && opts.includes('c') && !opts.includes('a') && !opts.includes('f')) {
+      let rc = 0;
+      for (const n of names) {
+        if (!c.h.pkgs[n] || !PKGS[n]) { c.out(`package ${n} is not installed\n`); rc = 1; continue; }
+        const list = (PKG_CONFIGS[n] || []).filter((f) => tryResolve(c.P, f, true));
+        if (!list.length) c.out('(contains no files)\n'); else c.out(list.join('\n') + '\n');
+      }
+      return rc;
+    }
+    if (q && opts.includes('l') && !opts.includes('a') && !opts.includes('f')) {
+      const buf = []; const io2 = { write: (s) => buf.push(s) };
+      const rc = await rpm0(Object.assign({}, c, { out: (s) => io2.write(s) }));
+      const lines = buf.join('').split('\n').filter(Boolean);
+      for (const n of names) for (const f of PKG_CONFIGS[n] || []) if (c.h.pkgs[n] && tryResolve(c.P, f, true) && !lines.includes(f)) lines.push(f);
+      if (lines.length) c.out(lines.sort().join('\n') + '\n');
+      return rc;
+    }
+    return rpm0(c);
+  });
+}
+{
+  const dnf1 = CMDS.dnf;
+  cmd('dnf yum', async (c) => {
+    const words = c.args.slice(1).filter((x) => !x.startsWith('-'));
+    if ((words[0] === 'group' || words[0] === 'groups') && words[1] === 'info') {
+      const name = words.slice(2).join(' ').replace(/^["']|["']$/g, '');
+      const k = Object.keys(PKGGROUPS).find((g) => g.toLowerCase() === name.toLowerCase());
+      if (!repoConfigs(c.h, c.W).some((r) => r.enabled)) return c.fail('Error: There are no enabled repositories in "/etc/yum.repos.d", "/etc/yum/repos.d", "/etc/distro.repos.d".');
+      if (!k) { c.err(`Warning: Group ${name} does not exist.\n`); return 1; }
+      c.out(`${/Server|Minimal/.test(k) ? 'Environment Group' : 'Group'}: ${k}\n Description: ${k} packages.\n Mandatory Packages:\n${PKGGROUPS[k].map((p) => `   ${p}`).join('\n')}\n`);
+      return 0;
+    }
+    return dnf1(c);
+  });
+}
+{
+  const ps0 = CMDS.ps;
+  const dom = (cmd) => { const b = cmd.split(' ')[0].split('/').pop().replace(/:$/, ''); return { systemd: 'init_t', sshd: 'sshd_t', httpd: 'httpd_t', chronyd: 'chronyd_t', crond: 'crond_t', atd: 'crond_t', rsyslogd: 'syslogd_t', firewalld: 'firewalld_t', NetworkManager: 'NetworkManager_t', auditd: 'auditd_t', tuned: 'tuned_t', 'systemd-journald': 'syslogd_t', automount: 'automount_t', 'rpc.mountd': 'nfsd_t', nfsd: 'nfsd_t' }[b] || null; };
+  cmd('ps', async (c) => {
+    const a = c.args.slice(1);
+    if (!a.some((x) => /^-[A-Za-z]*Z/.test(x) || x === 'Z' || /^[aux]*Z[aux]*$/.test(x))) return ps0(c);
+    const a2 = a.map((x) => x.replace(/Z/g, '')).filter((x) => x && x !== '-');
+    const buf = []; await ps0(Object.assign({}, c, { args: ['ps', ...a2], out: (s) => buf.push(s) }));
+    const lines = buf.join('').split('\n').filter(Boolean);
+    const procs = procList(c.h);
+    const hdr = lines[0] || ''; const pidEnd = hdr.indexOf('PID') + 3;
+    const labels = lines.map((l, i) => {
+      if (i === 0) return 'LABEL';
+      const pid = +l.slice(0, pidEnd).trim().split(/\s+/).pop();
+      const p = procs.find((x) => x.pid === pid) || { cmd: 'bash' };
+      const d = dom(p.cmd);
+      return d ? `system_u:system_r:${d}:s0` : 'unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023';
+    });
+    const w = Math.max(...labels.map((x) => x.length)) + 1;
+    const out = lines.map((l, i) => pad(labels[i], w) + l);
+    c.out(out.join('\n') + '\n');
+    return 0;
+  });
+}

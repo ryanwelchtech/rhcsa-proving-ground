@@ -1118,9 +1118,13 @@ async function bgJob(sh, node, io, s) {
   const jobn = (sh.jobs.length ? Math.max(...sh.jobs.map((j) => j.n)) : 0) + 1;
   sh.lastBg = pid;
   // long-running commands (sleep N, etc.) become processes; others just run now
-  const m = /^(?:nice\s+(?:-n\s*)?(-?\d+)\s+)?(sleep|dd|sha1sum|md5sum|yes|cat|tail)\b(.*)$/.exec(words);
+  // runuser -u USER -- CMD and sudo -u USER CMD run the job as that user
+  const asm = /^(?:runuser|sudo)\s+-u\s+(\S+)\s+(?:--\s+)?(.*)$/.exec(words);
+  const asU = asm && sh.P.uid === 0 ? userByName(sh.P, asm[1]) : null;
+  const jw = asU ? asm[2] : words;
+  const m = /^(?:nice\s+(?:-n\s*)?(-?\d+)\s+)?(sleep|dd|sha1sum|md5sum|yes|cat|tail)\b(.*)$/.exec(jw);
   if (m && (m[2] !== 'sleep' || true)) {
-    h.rt.procs.push({ pid, user: sh.P.user || 'root', uid: sh.P.uid, cmd: words.replace(/^nice\s+(-n\s*)?-?\d+\s+/, ''), cpu: m[2] === 'sleep' ? 0 : 99.1, mem: 0.1, nice: m[1] ? +m[1] : 0, tty: 'pts/0', start: now(), job: jobn });
+    h.rt.procs.push({ pid, user: asU ? asU.name : (sh.P.user || 'root'), uid: asU ? asU.uid : sh.P.uid, cmd: jw.replace(/^nice\s+(-n\s*)?-?\d+\s+/, ''), cpu: m[2] === 'sleep' ? 0 : 99.1, mem: 0.1, nice: m[1] ? +m[1] : 0, tty: 'pts/0', start: now(), job: jobn });
     sh.jobs.push({ n: jobn, pid, cmd: words, state: 'Running' });
     if (sh.interactive) io.stderr.write(`[${jobn}] ${pid}\n`);
     return pid;
@@ -1634,7 +1638,8 @@ builtin('exec', async (c) => {
 builtin('jobs', async (c) => {
   const h = c.sh.P.h;
   c.sh.jobs = c.sh.jobs.filter((j) => h.rt.procs.some((p) => p.pid === j.pid));
-  c.sh.jobs.forEach((j, i) => c.out(`[${j.n}]${i === c.sh.jobs.length - 1 ? '+' : '-'}  ${pad(j.state, 24)}${j.cmd} &\n`));
+  const a = c.args.slice(1); const showPid = a.includes('-l'); const onlyPid = a.includes('-p');
+  c.sh.jobs.forEach((j, i) => c.out(onlyPid ? `${j.pid}\n` : `[${j.n}]${i === c.sh.jobs.length - 1 ? '+' : '-'}${showPid ? ' ' + j.pid : ' '} ${pad(j.state, 24)}${j.cmd} &\n`));
   return 0;
 });
 builtin('fg bg', async (c) => {

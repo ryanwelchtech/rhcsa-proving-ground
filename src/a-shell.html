@@ -521,7 +521,7 @@ body.dock-open .dock-fab { display: none; }
           </ul>
           <div class="row">
             <a class="btn primary" href="#lab-sandbox" data-go="lab-sandbox">Open the sandbox</a>
-            <a class="btn" href="#path" data-go="path">Practise the drills</a>
+            <a class="btn" href="#path" data-go="path">Practice the drills</a>
             <a class="btn" href="#exams" data-go="exams">Pick a mock exam</a>
           </div>
         </div>
@@ -554,15 +554,6 @@ vdc             5G</pre></div>
       <nav class="rail" id="mod-rail" aria-label="Modules"></nav>
       <article class="reading" id="mod-body"></article>
     </div>
-    <button type="button" class="dock-fab" data-dock="open" id="dock-fab">&gt;_ Practice terminal</button>
-    <div class="dock" id="path-dock" hidden>
-      <div class="dock-head">
-        <b>Practice terminal</b>
-        <span class="muted">Sandbox · log in as <code>root</code> / <code>redhat</code> · node1 10.0.10.11 · node2 10.0.10.12</span>
-        <span class="dock-acts"><a class="btn sm" href="#lab-sandbox" data-go="lab-sandbox">Full screen</a><button type="button" class="btn sm" data-dock="tall" aria-pressed="false">Taller</button><button type="button" class="btn sm" data-dock="close">Hide</button></span>
-      </div>
-      <div class="dock-body" id="dock-body"></div>
-    </div>
   </section>
 
   <!-- COMMANDS -->
@@ -570,6 +561,7 @@ vdc             5G</pre></div>
     <div class="eyebrow">Command flags</div>
     <h1 style="margin-top:8px; font-size:clamp(28px,4vw,40px)">Every flag used on this site</h1>
     <p class="muted" style="max-width:70ch; margin-top:10px">Collected from all fourteen modules and grouped by command. On exam day the same information is in <code>man</code>, <code>info</code> and <code>--help</code>; this page is for building recall before then.</p>
+    <p class="muted cmd-term-note" style="max-width:70ch; margin-top:6px">Try any flag as you read: open the <button type="button" class="linkish" data-dock="open">practice terminal</button> and log in as <code>root</code> / <code>redhat</code>. It runs in this browser, with nothing to install.</p>
     <div class="cmd-tools">
       <input type="search" id="cmd-q" placeholder="Search commands, flags or meanings, e.g. extent, SGID, nmcli">
       <select id="cmd-mod" aria-label="Filter by module"></select>
@@ -600,4 +592,13 @@ vdc             5G</pre></div>
     <noscript>The browser lab needs JavaScript.</noscript>
   </section>
 </main>
+  <button type="button" class="dock-fab" data-dock="open" id="dock-fab">&gt;_ Practice terminal</button>
+  <div class="dock" id="path-dock" hidden>
+    <div class="dock-head">
+      <b>Practice terminal</b>
+      <span class="muted">Sandbox · log in as <code>root</code> / <code>redhat</code> · node1 10.0.10.11 · node2 10.0.10.12</span>
+      <span class="dock-acts"><a class="btn sm" href="#lab-sandbox" data-go="lab-sandbox">Full screen</a><button type="button" class="btn sm" data-dock="tall" aria-pressed="false">Taller</button><button type="button" class="btn sm" data-dock="close">Hide</button></span>
+    </div>
+    <div class="dock-body" id="dock-body"></div>
+  </div>
 <div class="toast" id="toast" hidden></div>

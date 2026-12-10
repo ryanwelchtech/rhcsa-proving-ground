@@ -288,7 +288,7 @@ ping -c1 node2.lab.example.com
 ```
 
 @step Serve the DVD from your computer
-<p>Your computer plays the part of the exam's repository server: it shares the DVD's contents over HTTP on port 8080. Leave the server running whenever you practise.</p>
+<p>Your computer plays the part of the exam's repository server: it shares the DVD's contents over HTTP on port 8080. Leave the server running whenever you practice.</p>
 @os mac
 ```
 hdiutil attach ~/Downloads/rhel-10*-dvd.iso
@@ -360,7 +360,7 @@ sudo virsh snapshot-revert node2 baseline
 <ul>
 <li>Restore both VMs to <b>baseline</b>, start them, and start the repository server on your computer.</li>
 <li>From a terminal on your computer, run <code>ssh root@{{N1}}</code>. Open an exam, copy its <b>prep script</b>, paste it into a file on node1 and run it.</li>
-<li>Choose <b>Untimed</b> to practise with solutions available, or <b>Timed</b> for 3 hours with solutions locked until you finish, as in the real exam. Mock exams have no hints.</li>
+<li>Choose <b>Untimed</b> to practice with solutions available, or <b>Timed</b> for 3 hours with solutions locked until you finish, as in the real exam. Mock exams have no hints.</li>
 <li>Use node2's console early: the prep script leaves its root password unknown.</li>
 <li>When you finish, reboot both nodes, then copy the <b>grading script</b> to node1 and run it.</li>
 <li>Work through every FAIL with its solution open, and restore the baseline before your next attempt.</li>
