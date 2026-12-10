@@ -861,7 +861,7 @@
         const s = this.session;
         if (s.mode === 'timed' && !s.finished) { if (s.startedAt) { s.elapsed += Date.now() - s.startedAt; s.startedAt = null; } s.finished = true; }
         s.result = { got: res.got, total: res.total, scaled: res.scaled, results: res.results.map((r) => ({ pass: r.pass })), at: Date.now() };
-        this.cfg.onScore(ex.id, res.scaled);
+        this.cfg.onScore(ex.id, res.scaled, res.results.map((r) => !!r.pass));
         this.overlay(null);
         this.renderSide();
         this.showResult(ex, res);
@@ -884,6 +884,13 @@
     mount(root, examId, cfg) { if (!LAB || LAB.root !== root) LAB = new Lab(root, cfg); else LAB.cfg = cfg; return LAB.mount(examId); },
     active() { return LAB && LAB.session ? LAB.session.examId : undefined; },
     focus() { if (LAB) LAB.showNode(LAB.cur); },
+    paste(node, text) {
+      if (!LAB || !LAB.W) return false;
+      const n = node || LAB.cur; LAB.showNode(n);
+      const t = LAB.terms[n], tp = t && t.pending;
+      if (!tp || !tp.repl) { LAB.cfg.toast(`Log in to ${n} and wait for a shell prompt, then paste`); return false; }
+      t.paste(text.replace(/\n*$/, '\n')); t.focus(); return true;
+    },
     Term,
   };
 })();

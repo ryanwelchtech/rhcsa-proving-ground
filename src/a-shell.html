@@ -99,7 +99,7 @@ main { padding-block: 28px 80px; }
 .det-msg.bad { color: var(--accent); }
 @media (max-width: 600px) { .detect-grid { grid-template-columns: minmax(0, 1fr); } }
 .lock-note { font-size: 13px; color: var(--muted); }
-.view[hidden] { display: none !important; }
+[hidden] { display: none !important; }
 
 /* buttons */
 .btn { font: 500 13.5px var(--font-body); border: 1px solid var(--line); background: var(--panel); color: var(--ink); padding: 7px 12px; border-radius: var(--r); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
@@ -267,6 +267,60 @@ main { padding-block: 28px 80px; }
   .tile, .btn, .exam-pick button { transition: border-color .15s, background .15s; }
 }
 
+/* ---- setup choice ---- */
+.setup-browser { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 22px; align-items: start; margin-top: 18px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 20px; }
+.setup-browser h2 { margin: 6px 0 8px; }
+.setup-facts { margin: 12px 0 16px; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; font-size: 14.5px; }
+@media (max-width: 860px) { .setup-browser { grid-template-columns: minmax(0, 1fr); } }
+/* ---- practice terminal dock ---- */
+.dock-fab { position: fixed; right: 18px; bottom: 18px; z-index: 40; font: 600 13.5px var(--font-mono); background: var(--term-bg); color: var(--term-fg); border: 1px solid rgba(255,255,255,0.18); border-radius: 999px; padding: 10px 16px; cursor: pointer; box-shadow: 0 6px 20px rgba(0,0,0,0.25); }
+.dock-fab:hover { color: #fff; }
+.dock { position: fixed; left: 0; right: 0; bottom: 0; height: 44vh; min-height: 260px; z-index: 41; display: flex; flex-direction: column; background: var(--term-bg); border-top: 2px solid var(--accent); box-shadow: 0 -8px 24px rgba(0,0,0,0.25); }
+.dock.tall { height: 72vh; }
+.dock-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 6px 12px; color: var(--term-fg); font-size: 13px; border-bottom: 1px solid rgba(255,255,255,0.08); }
+.dock-head .muted { color: var(--term-dim); }
+.dock-head code { background: rgba(255,255,255,0.08); color: var(--term-fg); }
+.dock-acts { margin-left: auto; display: flex; gap: 6px; }
+.dock-acts .btn { background: transparent; color: var(--term-fg); border-color: rgba(255,255,255,0.2); }
+.dock-acts .btn[aria-pressed="true"] { background: rgba(255,255,255,0.12); }
+.dock-body { flex: 1; min-height: 0; }
+.dock-body #lab-root, .dock-body .lab { height: 100%; }
+.dock-body .lab { grid-template-columns: minmax(0, 1fr); min-height: 0; gap: 0; }
+.dock-body .lab-side { display: none; }
+.dock-body .lab-main { border-radius: 0; height: auto; }
+body.dock-open main { padding-bottom: 46vh; }
+body.dock-open.dock-tall main { padding-bottom: 74vh; }
+body.dock-open .dock-fab { display: none; }
+.task-actions .btn.term-btn { border-color: var(--accent); color: var(--accent); }
+/* ---- review ---- */
+.rv-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 20px 0 6px; }
+.rv-fact { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 14px; display: flex; flex-direction: column; gap: 4px; }
+.rv-fact b { font: 700 24px var(--font-display); font-variant-numeric: tabular-nums; }
+.rv-fact span { color: var(--muted); font-size: 13px; }
+.rv-focus { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.rv-card { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: var(--r); padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+.rv-card h3 { font-size: 16px; }
+.rv-card p { font-size: 13.5px; color: var(--muted); margin: 0; }
+.rv-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.rv-table th { text-align: left; font: 600 11px var(--font-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding: 8px; border-bottom: 1px solid var(--line); }
+.rv-table td { padding: 9px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.rv-table .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rv-bar { display: inline-block; width: 70px; height: 6px; border-radius: 3px; background: var(--line); vertical-align: middle; margin-right: 6px; overflow: hidden; }
+.rv-bar i { display: block; height: 100%; background: var(--ok); }
+.rv-bar.bad i { background: var(--accent); }
+.rv-st { font: 600 10.5px var(--font-mono); padding: 2px 7px; border-radius: 4px; white-space: nowrap; align-self: flex-start; }
+.rv-st.weak { background: var(--accent-soft); color: var(--accent); }
+.rv-st.mid { background: var(--n2-soft); color: var(--n2); }
+.rv-st.ok { background: var(--ok-soft); color: var(--ok); }
+.rv-st.none { background: var(--line); color: var(--muted); }
+.rv-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.rv-list li { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 9px 12px; font-size: 14px; }
+.rv-list li .t { flex: 1; min-width: 200px; }
+.rv-list li .acts { display: flex; gap: 6px; }
+.rv-empty { background: var(--panel); border: 1px dashed var(--line); border-radius: var(--r); padding: 18px; color: var(--muted); }
+.vm-paste textarea { width: 100%; min-height: 70px; font: 12px var(--font-mono); border: 1px solid var(--line); border-radius: var(--r); padding: 6px 8px; background: var(--bg); color: var(--ink); resize: vertical; }
+@media (max-width: 860px) { .rv-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } .rv-focus { grid-template-columns: minmax(0, 1fr); } .dock { height: 60vh; } body.dock-open main { padding-bottom: 62vh; } }
+
 /* ---- lab mode switch + browser lab ---- */
 .modeswitch { display: flex; flex-direction: column; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 14px 16px; margin-top: 22px; }
 .modeswitch .opts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
@@ -373,6 +427,7 @@ main { padding-block: 28px 80px; }
       <a class="tab" href="#path" data-go="path">Zero to hero</a>
       <a class="tab" href="#commands" data-go="commands">Command flags</a>
       <a class="tab" href="#exams" data-go="exams">Mock exams</a>
+      <a class="tab" href="#review" data-go="review">Review</a>
       <a class="tab" href="#lab" data-go="lab">Browser lab</a>
     </nav>
   </div>
@@ -448,10 +503,49 @@ main { padding-block: 28px 80px; }
   <!-- SETUP -->
   <section class="view" id="v-setup" hidden>
     <div class="eyebrow">Lab setup</div>
-    <h1 style="margin-top:8px; font-size:clamp(28px,4vw,40px)">Two RHEL VMs on your computer</h1>
-    <p class="muted" style="max-width:70ch; margin-top:10px">Choose the operating system of the computer you will run the VMs on. The steps below change to match it. You do not need to plan any networking up front: in step 6 you run one command on each VM, paste the output here, and the page fills in your addresses and disk names.</p>
-    <div class="seg" id="os-pick" role="group" aria-label="Your operating system" style="margin-top:18px"></div>
-    <div id="setup-body" style="margin-top:12px"></div>
+    <h1 style="margin-top:8px; font-size:clamp(28px,4vw,40px)">Choose how you want to run the lab</h1>
+    <p class="muted" style="max-width:70ch; margin-top:10px">Every drill and mock exam works either way. You can switch at any time, and your progress is kept for both.</p>
+    <div class="modeswitch" id="modeswitch-setup"></div>
+    <div id="setup-browser" hidden>
+      <div class="setup-browser">
+        <div>
+          <span class="badge">No download · no install</span>
+          <h2>The browser lab is ready now</h2>
+          <p>node1 and node2 are simulated RHEL 10 systems that run inside this page. Nothing is installed on your computer, so it works on a locked-down work laptop. Your nodes are saved in this browser between visits.</p>
+          <ul class="setup-facts">
+            <li><b>node1</b> <code>10.0.10.11</code> · <b>node2</b> <code>10.0.10.12</code> · gateway and DNS <code>10.0.10.1</code></li>
+            <li>Log in as <code>root</code> / <code>redhat</code>, or <code>student</code> / <code>student</code></li>
+            <li>Repositories at <code>http://10.0.10.1:8080/BaseOS</code> and <code>/AppStream</code></li>
+            <li>Extra disks on node2: <code>/dev/vdb</code> (10 GiB) and <code>/dev/vdc</code> (5 GiB)</li>
+            <li>vim, nano, GRUB editing, reboots and the exam graders all work</li>
+          </ul>
+          <div class="row">
+            <a class="btn primary" href="#lab-sandbox" data-go="lab-sandbox">Open the sandbox</a>
+            <a class="btn" href="#path" data-go="path">Practise the drills</a>
+            <a class="btn" href="#exams" data-go="exams">Pick a mock exam</a>
+          </div>
+        </div>
+        <div class="term" aria-label="Example browser lab session"><pre><span class="p">node1 login:</span> root
+<span class="p">Password:</span>
+<span class="p">[root@node1 ~]#</span> lsblk -o NAME,SIZE
+NAME          SIZE
+vda            20G
+├─vda1          1G
+└─vda2         19G
+  ├─rhel-root  17G
+  └─rhel-swap   2G
+<span class="p">[root@node1 ~]#</span> ssh node2 lsblk -o NAME,SIZE | tail -2
+vdb            10G
+vdc             5G</pre></div>
+      </div>
+      <p class="muted" style="margin-top:14px; font-size:14px">The browser lab simulates RHEL, so a command outside the exam objectives may be missing. For the most realistic practice before exam day, also try the manual setup at least once.</p>
+    </div>
+    <div id="setup-vm">
+      <h2 style="margin-top:26px">Manual install: two RHEL VMs on your computer</h2>
+      <p class="muted" style="max-width:70ch; margin-top:8px">Choose the operating system of the computer you will run the VMs on. The steps below change to match it. You do not need to plan any networking up front: in step 6 you run one command on each VM, paste the output here, and the page fills in your addresses and disk names.</p>
+      <div class="seg" id="os-pick" role="group" aria-label="Your operating system" style="margin-top:18px"></div>
+      <div id="setup-body" style="margin-top:12px"></div>
+    </div>
   </section>
 
   <!-- PATH -->
@@ -459,6 +553,15 @@ main { padding-block: 28px 80px; }
     <div class="split">
       <nav class="rail" id="mod-rail" aria-label="Modules"></nav>
       <article class="reading" id="mod-body"></article>
+    </div>
+    <button type="button" class="dock-fab" data-dock="open" id="dock-fab">&gt;_ Practice terminal</button>
+    <div class="dock" id="path-dock" hidden>
+      <div class="dock-head">
+        <b>Practice terminal</b>
+        <span class="muted">Sandbox · log in as <code>root</code> / <code>redhat</code> · node1 10.0.10.11 · node2 10.0.10.12</span>
+        <span class="dock-acts"><a class="btn sm" href="#lab-sandbox" data-go="lab-sandbox">Full screen</a><button type="button" class="btn sm" data-dock="tall" aria-pressed="false">Taller</button><button type="button" class="btn sm" data-dock="close">Hide</button></span>
+      </div>
+      <div class="dock-body" id="dock-body"></div>
     </div>
   </section>
 
@@ -483,6 +586,13 @@ main { padding-block: 28px 80px; }
     <div class="modeswitch" id="modeswitch-exams"></div>
     <div class="exam-pick" id="exam-pick" style="margin-top:18px"></div>
     <div id="exam-body"></div>
+  </section>
+  <!-- REVIEW -->
+  <section class="view" id="v-review" hidden>
+    <div class="eyebrow">Review</div>
+    <h1 style="margin-top:8px; font-size:clamp(28px,4vw,40px)">What to work on next</h1>
+    <p class="muted" style="max-width:72ch; margin-top:10px">Built from your graded exams, the drills you have marked done, and the solutions you opened. Grades from the browser lab are recorded automatically. On your own VMs, paste the grading script's output on the exam page.</p>
+    <div id="review-body"></div>
   </section>
   <!-- BROWSER LAB -->
   <section class="view" id="v-lab" hidden>

@@ -23,6 +23,10 @@ The browser lab is a RHEL 10 simulator written in plain JavaScript. It has no se
 | Network | NetworkManager keyfiles and `nmcli`, firewalld, SSH with keys and host keys, httpd, a `dnf` repository and Flatpak |
 | Boot | A GRUB menu with entry editing, `rd.break`, emergency mode, SELinux relabel and `grubby` |
 
+Every drill in the learning path can be run in a **practice terminal** that opens at the bottom of the page, with a **Run in terminal** button that types the solution at the shell prompt.
+
+The **Review** tab shows what to work on next. It ranks the ten EX200 objective groups using your graded exam tasks, the drills you have marked done, and the solutions you opened. It also lists the exam tasks you missed. Browser lab grades are recorded automatically; on your own VMs, paste the grading script's output on the exam page.
+
 Grading reuses the same check script as the VM grader. The lab saves its state in the browser (IndexedDB), so you can close the tab and continue later.
 
 ## Develop

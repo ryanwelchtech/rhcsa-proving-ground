@@ -121,9 +121,11 @@
       taskHtml: function (lines) { return withSimLab(function () { return taskText(lines); }); },
       inline: function (s) { return withSimLab(function () { return inline(s); }); },
       toast: toast,
-      onScore: function (id, v) {
+      onScore: function (id, v, res) {
         var s = scores[id] || {}; s.last = v; s.best = s.best == null ? v : Math.max(s.best, v);
-        scores[id] = s; store.set("scores", scores); refreshCounts();
+        scores[id] = s; store.set("scores", scores);
+        if (res) recordTaskResults(id, res, "browser lab");
+        refreshCounts();
       }
     };
     return labCfg;
@@ -138,6 +140,9 @@
   var done = store.get("done", {});            // key -> true
   var scores = store.get("scores", {});        // exam id -> {last, best}
   var clocks = store.get("clocks", {});        // exam id -> {elapsed, startedAt}
+  var peeks = store.get("peek", {});          // key -> true when a solution was opened
+  var taskres = store.get("taskres", {});      // exam id -> {at, src, res: [bool]}
+  function recordTaskResults(id, res, src) { taskres[id] = { at: Date.now(), src: src, res: res }; store.set("taskres", taskres); }
   function isDone(k) { return !!done[k]; }
   function setDone(k, v) { if (v) done[k] = true; else delete done[k]; store.set("done", done); }
   function modKey(m, i) { return "m:" + m.id + ":" + i; }
@@ -190,6 +195,7 @@
       '<div class="task-actions">' +
       (hints ? '<button class="btn small" type="button" data-act="hint">Show ' + (t.hints.length > 1 ? "hints" : "hint") + "</button>" : "") +
       '<button class="btn small" type="button" data-act="sol"' + (locked ? " disabled" : "") + '>Show solution</button>' +
+      (!isExam && hasSim ? '<button class="btn small term-btn" type="button" data-act="tpaste" title="Open the practice terminal and type this solution at the shell prompt">Run in terminal</button>' : "") +
       '<button class="btn small" type="button" data-act="done" aria-pressed="' + d + '">' + (d ? "Done" : "Mark done") + "</button>" +
       "</div>" + (locked ? '<p class="lock-note">Solutions unlock when you finish the timed run or the clock reaches zero.</p>' : "") + "</div></article>";
   }
@@ -209,6 +215,11 @@
       hb.hidden = !hb.hidden; b.textContent = (hb.hidden ? "Show " : "Hide ") + word;
     } else if (act === "sol") {
       var sol = $(".sol", card); sol.hidden = !sol.hidden; b.textContent = sol.hidden ? "Show solution" : "Hide solution";
+      if (!sol.hidden && !peeks[key]) { peeks[key] = true; store.set("peek", peeks); }
+    } else if (act === "tpaste") {
+      if (!peeks[key]) { peeks[key] = true; store.set("peek", peeks); }
+      var code = withSimLab(function () { return tok(t.sol.join("\n")); });
+      openDock().then(function () { window.RHLab.paste(null, code); });
     } else if (act === "done") {
       var v = !isDone(key); setDone(key, v);
       b.setAttribute("aria-pressed", String(v)); b.textContent = v ? "Done" : "Mark done";
@@ -425,7 +436,8 @@
     var cur = $('#mod-rail [aria-current="true"]');
     if (cur && cur.scrollIntoView) try { cur.scrollIntoView({ block: "nearest", inline: "nearest" }); } catch (e) {}
   }
-  function renderModule() {
+  function renderModule() { if (labMode === "browser" && hasSim) withSimLab(renderModuleInner); else renderModuleInner(); }
+  function renderModuleInner() {
     var i = MODS.findIndex(function (m) { return m.id === currentMod; }), m = MODS[i];
     var flags = '<div class="scroll-x"><table class="flags"><thead><tr><th>Command</th><th>Flag / form</th><th>What it does</th></tr></thead><tbody>' +
       m.cmds.map(function (c) { return "<tr><td>" + esc(c.cmd) + "</td><td><code>" + esc(tok(c.flag)) + "</code></td><td>" + esc(c.meaning) + "</td></tr>"; }).join("") + "</tbody></table></div>";
@@ -435,7 +447,7 @@
       '<div><div class="eyebrow">Module ' + pad2(i) + " · " + esc(m.obj) + '</div><h2 style="margin-top:8px">' + esc(m.title) + "</h2></div>" +
       '<div class="prose">' + m.paras.map(function (p) { return "<p>" + inline(p) + "</p>"; }).join("") + "</div>" +
       '<div class="stack"><h3>Flags you need</h3>' + flags + "</div>" +
-      '<div class="stack"><h3>Drills</h3><p class="muted" style="font-size:14px">Run these on your lab VMs. Open the hints before the solution; they name the command without giving the whole answer.</p>' + drills + "</div>" +
+      '<div class="stack"><h3>Drills</h3><p class="muted" style="font-size:14px">' + (hasSim && labMode === "browser" ? 'Run these in the <button type="button" class="linkish" data-dock="open">practice terminal</button> (log in as <code>root</code> / <code>redhat</code>) or on your own VMs. Addresses below match the browser lab; switch to VM mode on Lab setup to see your own.' : "Run these on your lab VMs" + (hasSim ? ', or in the <button type="button" class="linkish" data-dock="open">practice terminal</button>' : "") + ".") + " Open the hints before the solution; they name the command without giving the whole answer.</p>" + drills + "</div>" +
       '<div class="row" style="justify-content:space-between">' +
       (prev ? '<button class="btn" type="button" data-mod-go="' + prev.id + '">← ' + esc(prev.title) + "</button>" : "<span></span>") +
       (next ? '<button class="btn primary" type="button" data-mod-go="' + next.id + '">' + esc(next.title) + " →</button>" : '<a class="btn primary" href="#exams" data-go="exams">Try a mock exam →</a>') + "</div>";
@@ -534,7 +546,8 @@
       '<div class="tool"><h4>1 · Prep script</h4><p>Run it on node1 after reverting both VMs to baseline. It stages node2 over SSH and scrambles its root password, then removes the hostname, gateway and DNS server from node1.</p><button class="btn" type="button" data-panel="prep">Show prep script</button></div>' +
       '<div class="tool"><h4>2 · Grading script</h4><p>Reboot both nodes, then run it on node1 as root. It checks every task, reaching node2 over SSH, and prints a score scaled to 300.</p><button class="btn" type="button" data-panel="grader">Show grading script</button></div>' +
       '<div class="tool"><h4>3 · Record your score</h4><div class="scorebar"><span>Scaled score <input type="number" id="score-in" min="0" max="300" inputmode="numeric" placeholder="0–300" value="' + (s.last != null ? s.last : "") + '"></span>' +
-      '<span class="muted" style="font-size:13px">best <b id="score-best">' + (s.best != null ? s.best : "–") + '</b></span></div><p>Self-marked from the tasks you ticked: <b id="selfscore" style="font-variant-numeric:tabular-nums">0</b> / 300. The pass mark is 210.</p></div>' +
+      '<span class="muted" style="font-size:13px">best <b id="score-best">' + (s.best != null ? s.best : "–") + '</b></span></div><p>Self-marked from the tasks you ticked: <b id="selfscore" style="font-variant-numeric:tabular-nums">0</b> / 300. The pass mark is 210.</p>' +
+      '<details class="vm-paste"><summary class="linkish" style="cursor:pointer">Paste the grading output for Review</summary><p style="margin:6px 0">Paste everything the grading script printed. Each PASS and FAIL is saved so Review can show what you missed.</p><textarea id="vm-out" spellcheck="false" placeholder="  PASS  T01   15 pts  ..."></textarea><button class="btn small" type="button" id="vm-out-save">Save results</button></details></div>' +
       "</div>" + (hasSim ? '<p class="muted" style="font-size:13.5px;margin:-8px 0 14px">No VMs handy? <button type="button" class="linkish" data-startlab="' + ex.id + '">Sit this exam in the browser lab</button>.</p>' : "")) +
       '<div id="exam-panel"></div>' +
       '<details class="note" style="margin-bottom:6px"><summary style="cursor:pointer;color:var(--ink);font-weight:600">Exam environment and rules</summary><ul style="margin:10px 0 0;padding-left:20px;display:flex;flex-direction:column;gap:4px">' +
@@ -573,7 +586,7 @@
     var t = e.target;
     if (t.closest("#v-lab")) return;
     var lm = t.closest("[data-labmode]");
-    if (lm) { labMode = lm.getAttribute("data-labmode"); store.set("labmode", labMode); renderModeSwitches(); if (currentExam && !$("#v-exams").hidden) renderExam(); toast(labMode === "browser" ? "Labs run in this browser" : "Labs run on your own VMs"); return; }
+    if (lm) { labMode = lm.getAttribute("data-labmode"); store.set("labmode", labMode); renderModeSwitches(); if (currentExam && !$("#v-exams").hidden) renderExam(); applySetupMode(); if (!$("#v-path").hidden) renderModule(); toast(labMode === "browser" ? "Labs run in this browser" : "Labs run on your own VMs"); return; }
     var sb = t.closest("[data-startlab]");
     if (sb) { go("lab-exam-" + sb.getAttribute("data-startlab")); return; }
     var pick = t.closest("[data-exam]");
@@ -603,6 +616,20 @@
       resetArmed = false; clocks[id] = { mode: c.mode, elapsed: 0, startedAt: null, finished: false }; saveClocks(); renderExam(); toast("Clock reset");
     }
   });
+  document.addEventListener("click", function (e) {
+    if (e.target.id !== "vm-out-save" || !currentExam) return;
+    var ex = currentExam, txt = ($("#vm-out").value || "").replace(/\x1b\[[0-9;]*m/g, ""), m, re = /\b(PASS|FAIL)\s+T(\d{1,2})\b/g, res = ex.items.map(function () { return null; }), n = 0;
+    while ((m = re.exec(txt))) { var i = +m[2] - 1; if (i >= 0 && i < res.length) { res[i] = m[1] === "PASS"; n++; } }
+    if (!n) { toast("No PASS or FAIL lines found. Paste the grading script's output."); return; }
+    var prev = taskres[ex.id] && taskres[ex.id].src === "own VMs" ? taskres[ex.id].res : [];
+    res = res.map(function (v, i) { return v == null ? (prev[i] == null ? null : prev[i]) : v; });
+    recordTaskResults(ex.id, res, "own VMs");
+    var sm = /Scaled score\s*:\s*(\d+)/.exec(txt);
+    if (sm) { var v = +sm[1], sc = scores[ex.id] || {}; sc.last = v; sc.best = sc.best == null ? v : Math.max(sc.best, v); scores[ex.id] = sc; store.set("scores", scores); $("#score-in").value = v; $("#score-best").textContent = sc.best; }
+    refreshCounts();
+    var fails = res.filter(function (v) { return v === false; }).length;
+    toast("Saved " + n + " results" + (fails ? ", " + fails + " to review" : ", all passed") + (sm ? ". Score " + sm[1] + " recorded." : "."));
+  });
   document.addEventListener("change", function (e) {
     if (e.target.id !== "score-in" || !currentExam) return;
     var v = parseInt(e.target.value, 10);
@@ -613,8 +640,142 @@
     toast(v >= 210 ? "Recorded " + v + ". That is a pass." : "Recorded " + v + ". " + (210 - v) + " short of a pass.");
   });
 
+  /* ---------- lab setup: browser or manual ---------- */
+  function applySetupMode() {
+    var b = labMode === "browser" && hasSim;
+    $("#setup-browser").hidden = !b;
+    $("#setup-vm").hidden = b;
+  }
+
+  /* ---------- practice terminal dock (Zero to hero) ---------- */
+  var dockOpen = false, dockTall = store.get("docktall", false);
+  function putLabRoot(parent) { var r = $("#lab-root"); if (r.parentNode !== parent) parent.insertBefore(r, parent.firstChild); }
+  function syncDock() {
+    $("#path-dock").hidden = !dockOpen;
+    $("#path-dock").classList.toggle("tall", dockTall);
+    var tb = $('[data-dock="tall"]'); tb.setAttribute("aria-pressed", String(dockTall)); tb.textContent = dockTall ? "Shorter" : "Taller";
+    document.body.classList.toggle("dock-open", dockOpen);
+    document.body.classList.toggle("dock-tall", dockOpen && dockTall);
+  }
+  function openDock() {
+    if (!hasSim) return Promise.resolve();
+    var was = dockOpen;
+    dockOpen = true; syncDock(); putLabRoot($("#dock-body"));
+    var p = window.RHLab.active() === null && was ? Promise.resolve() : window.RHLab.mount($("#lab-root"), null, labConfig());
+    return p.then(function () { window.RHLab.focus(); }).catch(function (e) { toast("The practice terminal failed to start"); if (window.console) console.error(e); });
+  }
+  function closeDock(quiet) { dockOpen = false; syncDock(); }
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-dock]");
+    if (!b) return;
+    var a = b.getAttribute("data-dock");
+    if (a === "open") openDock();
+    else if (a === "close") closeDock();
+    else if (a === "tall") { dockTall = !dockTall; store.set("docktall", dockTall); syncDock(); setTimeout(function () { window.RHLab.focus(); }, 50); }
+  });
+
+  /* ---------- REVIEW view ---------- */
+  var TAG_MOD = { Files: "files", Text: "files", Software: "software", Scripting: "scripting", Boot: "boot", Services: "time", Logging: "time", Tuning: "procs",
+    LVM: "lvm", Storage: "storage", Permissions: "perms", Scheduling: "procs", Time: "time", Networking: "network", Users: "users", SELinux: "selinux", Security: "essentials" };
+  function renderReview() {
+    var objOf = {}; OBJECTIVES.forEach(function (o, gi) { o[2].forEach(function (tag) { objOf[tag] = gi; }); });
+    var rows = OBJECTIVES.map(function (o) { return { name: o[0], mods: o[1], failMods: {}, modPeek: {}, dDone: 0, dTotal: 0, peek: 0, pass: 0, fail: 0, tasks: 0 }; });
+    var modsSeen = {};
+    OBJECTIVES.forEach(function (o, gi) {
+      o[1].forEach(function (id) {
+        var m = MODS.find(function (x) { return x.id === id; }); if (!m) return;
+        m.items.forEach(function (_, j) { var k = modKey(m, j); rows[gi].dTotal++; if (isDone(k)) rows[gi].dDone++; if (peeks[k] && !isDone(k)) { rows[gi].peek++; rows[gi].modPeek[id] = (rows[gi].modPeek[id] || 0) + 1; } });
+      });
+    });
+    var missed = [], graded = 0, tPass = 0, tAll = 0;
+    EXAMS.forEach(function (ex) {
+      var tr = taskres[ex.id]; if (!tr) return; graded++;
+      ex.items.forEach(function (t, i) {
+        var v = tr.res[i]; if (v == null) return;
+        var gi = objOf[t.obj]; tAll++; if (v) tPass++;
+        if (gi != null) { rows[gi].tasks++; if (v) rows[gi].pass++; else rows[gi].fail++; }
+        if (!v) { missed.push({ ex: ex, t: t, i: i, src: tr.src }); if (gi != null && TAG_MOD[t.obj]) rows[gi].failMods[TAG_MOD[t.obj]] = (rows[gi].failMods[TAG_MOD[t.obj]] || 0) + 1; }
+      });
+    });
+    rows.forEach(function (r) {
+      var dr = r.dTotal ? r.dDone / r.dTotal : 0, fr = r.tasks ? r.fail / r.tasks : null;
+      r.drillRate = dr;
+      r.studyMod = r.mods.slice().sort(function (a, b) { return ((r.failMods[b] || 0) * 3 + (r.modPeek[b] || 0)) - ((r.failMods[a] || 0) * 3 + (r.modPeek[a] || 0)); })[0];
+      r.weak = (fr == null ? 0.5 : fr) * 0.6 + (1 - dr) * 0.3 + Math.min(r.peek, 3) / 3 * 0.1;
+      r.started = r.dDone > 0 || r.tasks > 0 || r.peek > 0;
+      r.status = !r.started ? "none" : (r.fail > 0 && fr >= 0.34) || (r.tasks === 0 && dr < 0.5) ? "weak" : (r.fail > 0 || dr < 0.8) ? "mid" : "ok";
+    });
+    var drillsDone = 0, drillsAll = 0; MODS.forEach(function (m) { m.items.forEach(function (_, j) { drillsAll++; if (isDone(modKey(m, j))) drillsDone++; }); });
+    var bests = EXAMS.map(function (ex) { return scores[ex.id] && scores[ex.id].best; }).filter(function (v) { return v != null; });
+    var avg = bests.length ? Math.round(bests.reduce(function (a, b) { return a + b; }, 0) / bests.length) : null;
+    var anything = drillsDone || bests.length || graded || Object.keys(peeks).length;
+    var STL = { weak: "Needs work", mid: "Getting there", ok: "Strong", none: "Not started" };
+    var modLinks = function (ids) { return ids.map(function (id) { return '<a href="#mod-' + id + '" data-go="mod-' + id + '">' + esc(modTitle(id)) + "</a>"; }).join(", "); };
+    var bar = function (v, bad) { return '<span class="rv-bar' + (bad ? " bad" : "") + '"><i style="width:' + Math.round(v * 100) + '%"></i></span>'; };
+
+    var h = '<div class="rv-facts">' +
+      '<div class="rv-fact"><b>' + drillsDone + " / " + drillsAll + "</b><span>drills marked done</span></div>" +
+      '<div class="rv-fact"><b>' + bests.length + " / " + EXAMS.length + "</b><span>mock exams graded</span></div>" +
+      '<div class="rv-fact"><b>' + (tAll ? Math.round(100 * tPass / tAll) + "%" : "–") + "</b><span>exam tasks passed, latest grade of each exam</span></div>" +
+      '<div class="rv-fact"><b>' + (avg == null ? "–" : avg) + "</b><span>average best score" + (avg == null ? "" : avg >= 210 ? " · above the 210 pass mark" : " · " + (210 - avg) + " below the pass mark") + "</span></div></div>";
+
+    if (!anything) {
+      h += '<div class="rv-empty" style="margin-top:16px"><b style="color:var(--ink)">Nothing to review yet.</b> Mark drills done in <a href="#path" data-go="path">Zero to hero</a> and grade a <a href="#exams" data-go="exams">mock exam</a>. This page then shows your weakest objectives, the exam tasks you missed and the drills you looked up.</div>';
+      $("#review-body").innerHTML = h; return;
+    }
+
+    var focus = rows.filter(function (r) { return r.status === "weak" || r.status === "mid"; }).sort(function (a, b) { return b.weak - a.weak; }).slice(0, 3);
+    h += '<div class="section"><h2>Focus next</h2>';
+    if (focus.length) {
+      h += '<div class="rv-focus">' + focus.map(function (r) {
+        var why = [];
+        if (r.fail) why.push(r.fail + " of " + r.tasks + " exam tasks failed");
+        if (r.dTotal) why.push(r.dDone + " of " + r.dTotal + " drills done");
+        if (r.peek) why.push(r.peek + " solution" + (r.peek > 1 ? "s" : "") + " opened without marking done");
+        return '<div class="rv-card"><span class="rv-st ' + r.status + '">' + STL[r.status] + "</span><h3>" + esc(r.name) + "</h3><p>" + esc(why.join(" · ")) + '</p><div class="row" style="gap:6px"><a class="btn small primary" href="#mod-' + r.studyMod + '" data-go="mod-' + r.studyMod + '">Study ' + esc(modTitle(r.studyMod)) + "</a></div></div>";
+      }).join("") + "</div>";
+    } else h += '<p class="muted">No weak objectives in what you have done so far. Try a mock exam you have not graded yet, timed.</p>';
+    h += "</div>";
+
+    h += '<div class="section"><h2>By objective</h2><p class="muted">The ten EX200 objective groups, weakest first.</p><div class="scroll-x"><table class="rv-table"><thead><tr><th>Objective</th><th>Status</th><th>Exam tasks passed</th><th>Drills done</th><th>Modules</th></tr></thead><tbody>' +
+      rows.slice().sort(function (a, b) { return (a.started === b.started ? b.weak - a.weak : a.started ? -1 : 1); }).map(function (r) {
+        return "<tr><td>" + esc(r.name) + '</td><td><span class="rv-st ' + r.status + '">' + STL[r.status] + '</span></td><td class="num">' +
+          (r.tasks ? bar(r.pass / r.tasks, r.fail > 0) + r.pass + " / " + r.tasks : '<span class="muted">not graded</span>') + '</td><td class="num">' +
+          bar(r.drillRate, r.drillRate < 0.5) + r.dDone + " / " + r.dTotal + "</td><td>" + modLinks(r.mods) + "</td></tr>";
+      }).join("") + "</tbody></table></div></div>";
+
+    h += '<div class="section"><h2>Exam tasks you missed</h2>';
+    if (missed.length) {
+      h += '<p class="muted">From the most recent grade of each exam. Open the task to read its solution, then sit it again.</p><ul class="rv-list">' + missed.map(function (x) {
+        return '<li><span class="tag ' + x.t.node + '">' + x.t.node + '</span><span class="t"><b>Exam ' + x.ex.id + " · T" + pad2(x.i + 1) + "</b> " + inline(x.t.title) + ' <span class="muted">· ' + esc(x.t.obj) + " · " + x.t.pts + ' pts</span></span><span class="acts"><a class="btn small" href="#exam-' + x.ex.id + '" data-go="exam-' + x.ex.id + '">Read task</a>' +
+          (hasSim ? '<a class="btn small" href="#lab-exam-' + x.ex.id + '" data-go="lab-exam-' + x.ex.id + '">Retry in browser</a>' : "") + "</span></li>";
+      }).join("") + "</ul>";
+    } else h += '<p class="muted">' + (graded ? "None. Every graded task passed." : "Grade a mock exam to see the tasks you missed. Browser lab grades are saved automatically; for your own VMs, paste the grading output on the exam page.") + "</p>";
+    h += "</div>";
+
+    var peeked = [];
+    MODS.forEach(function (m) { m.items.forEach(function (t, j) { var k = modKey(m, j); if (peeks[k] && !isDone(k)) peeked.push({ m: m, t: t, j: j }); }); });
+    h += '<div class="section"><h2>Drills you looked up</h2>';
+    if (peeked.length) {
+      h += '<p class="muted">You opened the solution but have not marked these done. Try each one again without the solution, then mark it done.</p><ul class="rv-list">' + peeked.map(function (x) {
+        return '<li><span class="t"><b>' + esc(x.m.title) + "</b> · " + inline(x.t.title) + '</span><span class="acts"><a class="btn small" href="#mod-' + x.m.id + '" data-go="mod-' + x.m.id + '">Go to drill</a></span></li>';
+      }).join("") + "</ul>";
+    } else h += '<p class="muted">None.</p>';
+    h += "</div>";
+
+    var notGraded = EXAMS.filter(function (ex) { return !(scores[ex.id] && scores[ex.id].best != null); });
+    var below = EXAMS.filter(function (ex) { return scores[ex.id] && scores[ex.id].best != null && scores[ex.id].best < 210; });
+    if (notGraded.length || below.length) {
+      h += '<div class="section"><h2>Mock exams</h2><ul class="rv-list">' +
+        below.map(function (ex) { return '<li><span class="rv-st weak">Below 210</span><span class="t"><b>Exam ' + ex.id + "</b> · " + esc(ex.title) + ' <span class="muted">· best ' + scores[ex.id].best + ' / 300</span></span><span class="acts"><a class="btn small" href="#exam-' + ex.id + '" data-go="exam-' + ex.id + '">Open</a></span></li>'; }).join("") +
+        notGraded.map(function (ex) { return '<li><span class="rv-st none">Not graded</span><span class="t"><b>Exam ' + ex.id + "</b> · " + esc(ex.title) + '</span><span class="acts"><a class="btn small" href="#exam-' + ex.id + '" data-go="exam-' + ex.id + '">Open</a></span></li>'; }).join("") +
+        "</ul></div>";
+    }
+    $("#review-body").innerHTML = h;
+  }
+
   /* ---------- routing ---------- */
-  var VIEWS = ["start", "setup", "path", "commands", "exams", "lab"];
+  var VIEWS = ["start", "setup", "path", "commands", "exams", "review", "lab"];
   function go(token, noScroll) {
     token = token || "start";
     var view = token, m;
@@ -622,7 +783,7 @@
     else if ((m = /^exam-(\d+)$/.exec(token)) && EXAMS.some(function (x) { return x.id === +m[1]; })) { view = "exams"; currentExam = EXAMS.find(function (x) { return x.id === +m[1]; }); }
     else if ((m = /^lab-exam-(\d+)$/.exec(token)) && EXAMS.some(function (x) { return x.id === +m[1]; })) { view = "lab"; labToken = +m[1]; }
     else if (token === "lab-sandbox") { view = "lab"; labToken = null; }
-    else if (token === "lab") { view = "lab"; var act = hasSim ? window.RHLab.active() : undefined; labToken = act !== undefined ? act : store.get("labexam", null); }
+    else if (token === "lab") { view = "lab"; var act = hasSim ? window.RHLab.active() : undefined; labToken = store.get("labexam", act === undefined ? null : act); }
     else if (VIEWS.indexOf(token) < 0) { view = "start"; token = "start"; }
     if (view === "exams" && !currentExam) currentExam = EXAMS[0];
     VIEWS.forEach(function (v) { $("#v-" + v).hidden = v !== view; });
@@ -631,7 +792,10 @@
     if (view === "exams") { renderExamPick(); renderExam(); }
     if (view === "commands") renderCommands();
     if (view === "setup") renderSetup();
-    if (view === "lab") { store.set("labexam", labToken); showLab(labToken); }
+    if (view !== "path" && dockOpen) closeDock(true);
+    if (view === "lab") { putLabRoot($("#v-lab")); store.set("labexam", labToken); showLab(labToken); }
+    if (view === "review") renderReview();
+    $("#dock-fab").hidden = !(view === "path" && hasSim);
     document.body.classList.toggle("in-lab", view === "lab");
     refreshCounts();
     try { history.replaceState(null, "", "#" + token); } catch (e) {}
@@ -643,6 +807,7 @@
     if (!$("#v-path").hidden) renderModule();
     if (!$("#v-commands").hidden) renderCommands();
     if (!$("#v-exams").hidden) renderExam();
+    if (!$("#v-review").hidden) renderReview();
   }
   document.addEventListener("click", function (e) {
     var a = e.target.closest("[data-go]");
@@ -651,7 +816,7 @@
   });
   window.addEventListener("hashchange", function () { go(location.hash.slice(1)); });
 
-  renderModeSwitches(); renderLabForm(); renderOsPick(); renderCmdFilter(); renderObjectives();
+  renderModeSwitches(); applySetupMode(); renderLabForm(); renderOsPick(); renderCmdFilter(); renderObjectives();
   go(location.hash.slice(1) || "start", true);
   clockTimer = setInterval(tickClock, 1000);
 })();
