@@ -1,0 +1,658 @@
+<script>
+(function () {
+  "use strict";
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+
+  /* ---------- per-viewer storage ---------- */
+  var LS = "rhpg:";
+  var store = {
+    get: function (k, d) { try { var v = localStorage.getItem(LS + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set: function (k, v) { try { localStorage.setItem(LS + k, JSON.stringify(v)); } catch (e) {} }
+  };
+
+  /* ---------- lab values and token substitution ---------- */
+  var DEF = { HOST: "192.168.64.1", N1: "192.168.64.10", N2: "192.168.64.11", PFX: "24", GW: "192.168.64.1", DNS: "192.168.64.1", D1: "vdb", D2: "vdc" };
+  var LAB = Object.assign({}, DEF, store.get("lab", {}));
+  function partPrefix(d) { return /(nvme|mmcblk|loop)\S*\d$/.test(d) ? d + "p" : d; }
+  function tok(s) {
+    return s.replace(/\{\{(\w+)\}\}/g, function (m, k) {
+      if (k === "D1P") return partPrefix(LAB.D1);
+      if (k === "D2P") return partPrefix(LAB.D2);
+      return Object.prototype.hasOwnProperty.call(LAB, k) ? LAB[k] : m;
+    });
+  }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  function inline(s) { return esc(tok(s)).replace(/`([^`]+)`/g, "<code>$1</code>"); }
+  function codeHtml(s) {
+    return esc(tok(s)).split("\n").map(function (l) { return l.replace(/(^|\s)(#(?!!).*)$/, '$1<span class="cm">$2</span>'); }).join("\n");
+  }
+  var termN = 0;
+  function term(code) {
+    var id = "code" + (++termN);
+    return '<div class="term"><button class="copy" type="button" data-copy="' + id + '">Copy</button><pre id="' + id + '">' + codeHtml(code) + "</pre></div>";
+  }
+  function pad2(n) { return (n < 10 ? "0" : "") + n; }
+
+  /* ---------- DSL parser ---------- */
+  function parse(txt) {
+    var out = [], cur = null, item = null, rawKey = null;
+    txt.split("\n").forEach(function (line) {
+      if (line.indexOf("=== ") === 0) {
+        var parts = line.slice(4).split(" | "), head = parts[0].split(" ");
+        cur = head[0] === "MOD"
+          ? { kind: "MOD", id: head[1], title: parts[1], obj: parts[2], paras: [], cmds: [], items: [] }
+          : { kind: "EXAM", id: +head[1], title: parts[1], blurb: parts.slice(2).join(" | "), prep: { node1: [], node2: [] }, items: [] };
+        out.push(cur); item = null; rawKey = null; return;
+      }
+      if (!cur) return;
+      if (line.indexOf("--- prep ") === 0) { rawKey = line.slice(9).trim(); item = null; return; }
+      if (line.indexOf("### ") === 0) {
+        rawKey = null;
+        var p = line.slice(4).split(" | ");
+        item = cur.kind === "MOD" ? { title: p[0] } : { node: p[0], pts: +p[1], obj: p[2], title: p[3] };
+        item.task = []; item.hints = []; item.sol = []; item.check = [];
+        cur.items.push(item); return;
+      }
+      if (rawKey) { cur.prep[rawKey].push(line); return; }
+      if (!item) {
+        if (line.indexOf("p: ") === 0) cur.paras.push(line.slice(3));
+        else if (line.indexOf("c: ") === 0) {
+          var c = line.slice(3).split(" | ");
+          cur.cmds.push({ cmd: c[0], flag: c.slice(1, -1).join(" | "), meaning: c[c.length - 1] });
+        }
+        return;
+      }
+      if (line.indexOf("? ") === 0) item.task.push(line.slice(2));
+      else if (line.indexOf("> ") === 0) item.hints.push(line.slice(2));
+      else if (line === "!" || line.indexOf("! ") === 0) item.sol.push(line.slice(2));
+      else if (line.indexOf("$ ") === 0) item.check.push(line.slice(2));
+    });
+    return out;
+  }
+  var MODS = parse($("#dsl-modules").textContent);
+  var EXAMS = parse($("#dsl-exams-1").textContent + "\n" + $("#dsl-exams-2").textContent);
+  EXAMS.forEach(function (ex) { ex.total = ex.items.reduce(function (a, t) { return a + t.pts; }, 0); });
+
+  /* ---------- script generators ---------- */
+  function sq(s) { return "'" + s.replace(/'/g, "'\\''") + "'"; }
+  function indent(lines) {
+    var l = lines.slice(); while (l.length && !l[l.length - 1].trim()) l.pop();
+    return l.length ? l.map(function (x) { return x ? "  " + x : x; }).join("\n") : "  :";
+  }
+  function fill(tpl, map) {
+    Object.keys(map).forEach(function (k) { tpl = tpl.split("@@" + k + "@@").join(map[k]); });
+    return tok(tpl);
+  }
+  function graderScript(ex) {
+    var block = function (node) {
+      var rows = [];
+      ex.items.forEach(function (t, i) {
+        if (t.node !== node) return;
+        rows.push("  chk T" + pad2(i + 1) + " " + t.pts + ' "' + t.title.replace(/["$`\\]/g, "") + '" ' + sq(t.check.join("\n")));
+      });
+      return rows.length ? rows.join("\n") : "  :";
+    };
+    return fill($("#tpl-grader").textContent.replace(/^\n+/, ""), { EXAM: String(ex.id), TOTAL: String(ex.total), NODE1: block("node1"), NODE2: block("node2") });
+  }
+  function prepScript(ex) {
+    return fill($("#tpl-prep").textContent.replace(/^\n+/, ""), { EXAM: String(ex.id), NODE1: indent(ex.prep.node1), NODE2: indent(ex.prep.node2) });
+  }
+
+  /* ---------- browser lab ---------- */
+  var SIMLAB = { HOST: "10.0.10.1", N1: "10.0.10.11", N2: "10.0.10.12", PFX: "24", GW: "10.0.10.1", DNS: "10.0.10.1", D1: "vdb", D2: "vdc" };
+  function withSimLab(fn) { var keep = LAB; LAB = SIMLAB; try { return fn(); } finally { LAB = keep; } }
+  var hasSim = typeof window.RHLab !== "undefined" && typeof RHSim !== "undefined";
+  var labMode = store.get("labmode", hasSim ? "browser" : "vm");
+  if (!hasSim) labMode = "vm";
+  function modeSwitchHtml() {
+    return '<div class="eyebrow">Where do you want to run the labs?</div><div class="opts" role="group" aria-label="Lab mode">' +
+      '<button type="button" data-labmode="browser" aria-pressed="' + (labMode === "browser") + '"' + (hasSim ? "" : " disabled") + '><b>In this browser</b><span>Two simulated RHEL 10 nodes in the page. Nothing to download or install, so it works on a locked-down work laptop. Saved in this browser.</span></button>' +
+      '<button type="button" data-labmode="vm" aria-pressed="' + (labMode === "vm") + '"><b>On your own VMs</b><span>Two real RHEL 10 VMs from Lab setup. Run the prep script, then reboot and run the grading script. The most realistic option.</span></button></div>';
+  }
+  function renderModeSwitches() { $$(".modeswitch").forEach(function (el) { el.innerHTML = modeSwitchHtml(); }); }
+  var labCfg = null;
+  function labConfig() {
+    if (labCfg) return labCfg;
+    labCfg = {
+      exams: EXAMS,
+      fillPrep: function (ex) { return withSimLab(function () { return prepScript(ex); }); },
+      graderTpl: withSimLab(function () { return tok($("#tpl-grader").textContent.replace(/^\n+/, "")); }),
+      taskHtml: function (lines) { return withSimLab(function () { return taskText(lines); }); },
+      inline: function (s) { return withSimLab(function () { return inline(s); }); },
+      toast: toast,
+      onScore: function (id, v) {
+        var s = scores[id] || {}; s.last = v; s.best = s.best == null ? v : Math.max(s.best, v);
+        scores[id] = s; store.set("scores", scores); refreshCounts();
+      }
+    };
+    return labCfg;
+  }
+  var labToken = null;
+  function showLab(examId) {
+    if (!hasSim) { $("#lab-root").innerHTML = '<p class="muted">The browser lab could not load in this browser.</p>'; return; }
+    window.RHLab.mount($("#lab-root"), examId, labConfig()).catch(function (e) { $("#lab-root").innerHTML = '<p class="muted">The browser lab failed to start: ' + esc(e && e.message) + "</p>"; if (window.console) console.error(e); });
+  }
+
+  /* ---------- progress state ---------- */
+  var done = store.get("done", {});            // key -> true
+  var scores = store.get("scores", {});        // exam id -> {last, best}
+  var clocks = store.get("clocks", {});        // exam id -> {elapsed, startedAt}
+  function isDone(k) { return !!done[k]; }
+  function setDone(k, v) { if (v) done[k] = true; else delete done[k]; store.set("done", done); }
+  function modKey(m, i) { return "m:" + m.id + ":" + i; }
+  function examKey(ex, i) { return "e:" + ex.id + ":" + i; }
+
+  /* ---------- toast & copy ---------- */
+  var toastTimer;
+  function toast(msg) {
+    var t = $("#toast"); t.textContent = msg; t.hidden = false;
+    clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.hidden = true; }, 1800);
+  }
+  function selectText(el) {
+    try { var r = document.createRange(); r.selectNodeContents(el); var s = getSelection(); s.removeAllRanges(); s.addRange(r); } catch (e) {}
+  }
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-copy]");
+    if (!b) return;
+    var pre = document.getElementById(b.getAttribute("data-copy"));
+    var text = pre.textContent;
+    var ok = function () { b.textContent = "Copied"; toast("Copied to clipboard"); setTimeout(function () { b.textContent = "Copy"; }, 1500); };
+    var fail = function () { selectText(pre); toast("Text selected. Press Cmd+C to copy."); };
+    try { navigator.clipboard.writeText(text).then(ok, fail); } catch (err) { fail(); }
+  });
+
+  /* ---------- shared task card ---------- */
+  function taskText(lines) {
+    var h = "", ul = null;
+    lines.forEach(function (l) {
+      if (l.indexOf("- ") === 0) { (ul = ul || []).push("<li>" + inline(l.slice(2)) + "</li>"); }
+      else { if (ul) { h += "<ul>" + ul.join("") + "</ul>"; ul = null; } h += "<p>" + inline(l) + "</p>"; }
+    });
+    if (ul) h += "<ul>" + ul.join("") + "</ul>";
+    return h;
+  }
+  function taskCard(t, num, key, locked) {
+    var d = isDone(key), isExam = key.indexOf("e:") === 0;
+    var meta = "";
+    if (t.node) meta += '<span class="chip ' + (t.node === "node1" ? "n1" : "n2") + '">' + t.node.toUpperCase() + "</span>";
+    if (t.obj) meta += '<span class="chip obj">' + esc(t.obj) + "</span>";
+    if (d) meta += '<span class="chip done">DONE</span>';
+    var hints = isExam ? "" : t.hints.map(function (h, i) { return '<div class="hint"><b>Hint' + (t.hints.length > 1 ? " " + (i + 1) : "") + "</b>" + inline(h) + "</div>"; }).join("");
+    var check = t.check.length ? '<details class="checknote"><summary>How the grader checks this</summary>' + term(t.check.join("\n")) + "</details>" : "";
+    return '<article class="task' + (d ? " is-done" : "") + '" data-key="' + key + '">' +
+      '<div class="task-head"><div class="task-no">' + pad2(num) + '</div><div><div class="task-title">' + inline(t.title) + "</div>" +
+      (meta ? '<div class="task-meta">' + meta + "</div>" : "") + "</div>" +
+      (t.pts ? '<span class="chip pts task-pts">' + t.pts + " pts</span>" : "<span></span>") + "</div>" +
+      '<div class="task-body"><div class="task-text">' + taskText(t.task) + "</div>" +
+      (hints ? '<div class="stack hints" hidden>' + hints + "</div>" : "") +
+      '<div class="sol stack" hidden>' + (isExam ? t.hints.map(function (h) { return '<div class="hint"><b>Note</b>' + inline(h) + "</div>"; }).join("") : "") + term(t.sol.join("\n")) + check + "</div>" +
+      '<div class="task-actions">' +
+      (hints ? '<button class="btn small" type="button" data-act="hint">Show ' + (t.hints.length > 1 ? "hints" : "hint") + "</button>" : "") +
+      '<button class="btn small" type="button" data-act="sol"' + (locked ? " disabled" : "") + '>Show solution</button>' +
+      '<button class="btn small" type="button" data-act="done" aria-pressed="' + d + '">' + (d ? "Done" : "Mark done") + "</button>" +
+      "</div>" + (locked ? '<p class="lock-note">Solutions unlock when you finish the timed run or the clock reaches zero.</p>' : "") + "</div></article>";
+  }
+  function findTask(key) {
+    var p = key.split(":");
+    if (p[0] === "m") { var m = MODS.find(function (x) { return x.id === p[1]; }); return m.items[+p[2]]; }
+    var ex = EXAMS.find(function (x) { return x.id === +p[1]; }); return ex.items[+p[2]];
+  }
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-act]");
+    if (b && !b.closest(".task")) return;
+    if (!b) return;
+    var card = b.closest(".task"), key = card.getAttribute("data-key"), t = findTask(key), act = b.getAttribute("data-act");
+    if (act === "sol" && key.indexOf("e:") === 0 && isLocked(+key.split(":")[1])) return;
+    if (act === "hint") {
+      var hb = $(".hints", card), word = t.hints.length > 1 ? "hints" : "hint";
+      hb.hidden = !hb.hidden; b.textContent = (hb.hidden ? "Show " : "Hide ") + word;
+    } else if (act === "sol") {
+      var sol = $(".sol", card); sol.hidden = !sol.hidden; b.textContent = sol.hidden ? "Show solution" : "Hide solution";
+    } else if (act === "done") {
+      var v = !isDone(key); setDone(key, v);
+      b.setAttribute("aria-pressed", String(v)); b.textContent = v ? "Done" : "Mark done";
+      card.classList.toggle("is-done", v);
+      var meta = $(".task-meta", card), chip = $(".chip.done", card);
+      if (v && meta && !chip) meta.insertAdjacentHTML("beforeend", '<span class="chip done">DONE</span>');
+      if (!v && chip) chip.remove();
+      refreshCounts();
+    }
+  });
+
+  /* ---------- START view ---------- */
+  var OBJECTIVES = [
+    ["Understand and use essential tools", ["essentials", "files", "perms"], ["Files", "Text"]],
+    ["Manage software", ["software"], ["Software"]],
+    ["Create simple shell scripts", ["scripting"], ["Scripting"]],
+    ["Operate running systems", ["boot", "procs", "time"], ["Boot", "Services", "Logging", "Tuning"]],
+    ["Configure local storage", ["storage", "lvm"], ["LVM", "Storage"]],
+    ["Create and configure file systems", ["storage", "lvm", "nfs", "perms"], ["Permissions"]],
+    ["Deploy, configure, and maintain systems", ["procs", "boot", "time"], ["Scheduling", "Time"]],
+    ["Manage basic networking", ["network"], ["Networking"]],
+    ["Manage users and groups", ["users"], ["Users"]],
+    ["Manage security", ["selinux", "perms", "network", "essentials"], ["SELinux", "Security"]]
+  ];
+  function modTitle(id) { var m = MODS.find(function (x) { return x.id === id; }); return m ? m.title : id; }
+  function renderObjectives() {
+    var rows = OBJECTIVES.map(function (o) {
+      var n = 0; EXAMS.forEach(function (ex) { ex.items.forEach(function (t) { if (o[2].indexOf(t.obj) >= 0) n++; }); });
+      var mods = o[1].map(function (id) { return '<a href="#mod-' + id + '" data-go="mod-' + id + '">' + esc(modTitle(id)) + "</a>"; }).join(", ");
+      return "<tr><td>" + esc(o[0]) + "</td><td>" + mods + '</td><td style="font-variant-numeric:tabular-nums">' + n + "</td></tr>";
+    }).join("");
+    $("#objtable").innerHTML = "<thead><tr><th>Objective group</th><th>Modules</th><th>Mock exam tasks</th></tr></thead><tbody>" + rows + "</tbody>";
+  }
+  function refreshCounts() {
+    $("#progress-mods").innerHTML = MODS.map(function (m, i) {
+      var d = m.items.filter(function (_, j) { return isDone(modKey(m, j)); }).length, n = m.items.length;
+      return '<a class="tile" href="#mod-' + m.id + '" data-go="mod-' + m.id + '"><span class="eyebrow">Module ' + pad2(i) + '</span><span class="t">' + esc(m.title) +
+        '</span><span class="meter"><i style="width:' + Math.round(100 * d / n) + '%"></i></span><span class="s">' + d + " / " + n + " drills</span></a>";
+    }).join("");
+    $("#progress-exams").innerHTML = EXAMS.map(function (ex) {
+      var s = scores[ex.id], d = ex.items.filter(function (_, j) { return isDone(examKey(ex, j)); }).length;
+      var best = s && s.best != null ? s.best : null;
+      return '<a class="tile" href="#exam-' + ex.id + '" data-go="exam-' + ex.id + '"><span class="eyebrow">Exam ' + ex.id + '</span><span class="t">' + esc(ex.title) +
+        '</span><span class="meter"><i style="width:' + (best == null ? 0 : Math.min(100, Math.round(best / 3))) + '%;' + (best != null && best < 210 ? "background:var(--n2)" : "") + '"></i></span><span class="s">' +
+        (best == null ? "Not graded yet" : "Best " + best + " / 300") + " · " + d + "/" + ex.items.length + " done</span></a>";
+    }).join("");
+    $$(".exam-pick button").forEach(function (b) {
+      var ex = EXAMS.find(function (x) { return x.id === +b.getAttribute("data-exam"); }), s = scores[ex.id];
+      $(".sc", b).textContent = ex.items.length + " tasks · " + (s && s.best != null ? "best " + s.best + " / 300" : "not graded");
+    });
+    $$("#mod-rail button").forEach(function (b) {
+      var m = MODS.find(function (x) { return x.id === b.getAttribute("data-mod"); });
+      var all = m.items.every(function (_, j) { return isDone(modKey(m, j)); });
+      $(".tick", b).textContent = all ? "✓" : "";
+    });
+    var sb = $("#selfscore");
+    if (sb && currentExam) {
+      var ex = currentExam, got = 0; ex.items.forEach(function (t, j) { if (isDone(examKey(ex, j))) got += t.pts; });
+      sb.textContent = Math.round(got * 300 / ex.total);
+    }
+  }
+
+  /* ---------- SETUP view ---------- */
+  var PRESETS = {
+    utm: { os: ["mac"], host: "gw", label: "UTM, Shared Network", v: { HOST: "192.168.64.1", N1: "192.168.64.10", N2: "192.168.64.11", PFX: "24", GW: "192.168.64.1", DNS: "192.168.64.1", D1: "vdb", D2: "vdc" } },
+    fusion: { os: ["mac"], host: "dot1", label: "VMware Fusion, NAT", v: { HOST: "192.168.150.1", N1: "192.168.150.10", N2: "192.168.150.11", PFX: "24", GW: "192.168.150.2", DNS: "192.168.150.2", D1: "nvme0n2", D2: "nvme0n3" } },
+    workstation: { os: ["win"], host: "dot1", label: "VMware Workstation, NAT", v: { HOST: "192.168.150.1", N1: "192.168.150.10", N2: "192.168.150.11", PFX: "24", GW: "192.168.150.2", DNS: "192.168.150.2", D1: "nvme0n2", D2: "nvme0n3" } },
+    vbox: { os: ["win", "linux"], host: "manual", label: "VirtualBox, Bridged Adapter", v: { HOST: "192.168.1.50", N1: "192.168.1.210", N2: "192.168.1.211", PFX: "24", GW: "192.168.1.1", DNS: "192.168.1.1", D1: "sdb", D2: "sdc" } },
+    kvm: { os: ["linux"], host: "gw", label: "KVM with virt-manager, default network", v: { HOST: "192.168.122.1", N1: "192.168.122.10", N2: "192.168.122.11", PFX: "24", GW: "192.168.122.1", DNS: "192.168.122.1", D1: "vdb", D2: "vdc" } }
+  };
+  var OS_DEFAULT = { mac: "utm", win: "workstation", linux: "kvm", all: "utm" };
+  var OSES = [["mac", "macOS"], ["win", "Windows"], ["linux", "Linux"], ["all", "Show all"]];
+  var osPick = store.get("os", null);
+  if (!osPick) { var ua = navigator.userAgent || ""; osPick = /Mac/.test(ua) ? "mac" : /Win/.test(ua) ? "win" : /Linux|X11/.test(ua) ? "linux" : "all"; }
+  var preset = store.get("preset", null);
+  var detected = store.get("detected", false);
+  function presetFits(k) { return !!PRESETS[k] && (osPick === "all" || PRESETS[k].os.indexOf(osPick) >= 0); }
+  if (!preset || (preset !== "custom" && !presetFits(preset))) { preset = OS_DEFAULT[osPick]; if (!store.get("lab", null)) LAB = Object.assign({}, PRESETS[preset].v); }
+  var LABFIELDS = [
+    ["N1", "node1 address"], ["N2", "node2 address"], ["PFX", "Prefix length"], ["GW", "Gateway"],
+    ["DNS", "DNS server"], ["HOST", "Your computer (repository server)"], ["D1", "node2 extra disk 1 (10 GB)"], ["D2", "node2 extra disk 2 (5 GB)"]
+  ];
+  var labEl = document.createElement("div");
+  labEl.className = "labform";
+  function presetOptions() {
+    return Object.keys(PRESETS).filter(presetFits).map(function (k) {
+      return '<option value="' + k + '"' + (k === preset ? " selected" : "") + ">" + esc(PRESETS[k].label) + "</option>";
+    }).join("") + '<option value="custom"' + (preset === "custom" ? " selected" : "") + ">Something else (enter values by hand)</option>";
+  }
+  function hostHelp() {
+    var rule = PRESETS[preset] ? PRESETS[preset].host : "manual";
+    if (rule === "gw") return "With this hypervisor your computer is the gateway address, so the page sets it for you.";
+    if (rule === "dot1") return "With VMware NAT your computer is the .1 address on the VMs' subnet, so the page sets it for you.";
+    return "Enter your computer's own address on the VMs' network: run <code>ipconfig</code> on Windows, <code>ip -br a</code> on Linux, or <code>ifconfig</code> on macOS.";
+  }
+  function renderLabForm() {
+    labEl.innerHTML =
+      '<label for="lab-preset" class="full">Your hypervisor<select id="lab-preset">' + presetOptions() + "</select></label>" +
+      '<div class="full"><div class="detect-grid">' +
+      '<label for="det-n1">Output from node1<textarea id="det-n1" spellcheck="false" placeholder="ADDR=…&#10;GW=…&#10;DNS=…&#10;DISK=…"></textarea></label>' +
+      '<label for="det-n2">Output from node2<textarea id="det-n2" spellcheck="false" placeholder="ADDR=…&#10;GW=…&#10;DNS=…&#10;DISK=…"></textarea></label></div>' +
+      '<div class="row"><button class="btn primary" type="button" id="det-go">Fill in my values</button><span class="det-msg" id="det-msg" role="status"></span></div></div>' +
+      "<h4>Your lab values</h4>" +
+      LABFIELDS.map(function (f) {
+        return '<label for="lab-' + f[0] + '">' + esc(f[1]) + '<input id="lab-' + f[0] + '" data-lab="' + f[0] + '" value="' + esc(LAB[f[0]]) + '" spellcheck="false" autocomplete="off"></label>';
+      }).join("") +
+      '<p class="muted full" style="font-size:12.5px" id="host-help">' + (detected ? "Filled in from your VMs. " : "These are typical values for your hypervisor until you paste your VMs' output. ") + hostHelp() + "</p>";
+  }
+  function setLab(v) { LAB = v; store.set("lab", LAB); }
+  function parseDetect(txt) {
+    var o = { disks: [] };
+    String(txt || "").split(/\r?\n/).forEach(function (l) {
+      var m;
+      l = l.trim();
+      if ((m = /^ADDR=(\d+\.\d+\.\d+\.\d+)\/(\d+)$/.exec(l))) { o.ip = m[1]; o.pfx = m[2]; }
+      else if ((m = /^GW=(\d+\.\d+\.\d+\.\d+)$/.exec(l))) o.gw = m[1];
+      else if ((m = /^DNS=(\S+)$/.exec(l))) o.dns = m[1];
+      else if ((m = /^DISK=(\S+)\s+(\d+)$/.exec(l))) { if (!/^(zram|loop|sr)/.test(m[1])) o.disks.push({ name: m[1], size: +m[2] }); }
+    });
+    return o;
+  }
+  function runDetect() {
+    var a = parseDetect($("#det-n1").value), b = parseDetect($("#det-n2").value), msg = $("#det-msg"), probs = [];
+    if (!a.ip) probs.push("node1's output has no ADDR line");
+    if (!b.ip) probs.push("node2's output has no ADDR line");
+    var nd = b.disks.slice().sort(function (x, y) { return x.name.localeCompare(y.name, undefined, { numeric: true }); });
+    var extra = nd.slice(1).sort(function (x, y) { return y.size - x.size; });
+    if (nd.length && extra.length < 2) probs.push("node2 shows " + nd.length + " disk(s); it needs the system disk plus two extra disks");
+    if (probs.length) { msg.className = "det-msg bad"; msg.textContent = "Not filled in: " + probs.join("; ") + ". Paste the whole output from each VM."; return; }
+    var v = Object.assign({}, LAB);
+    v.N1 = a.ip; v.N2 = b.ip; v.PFX = a.pfx; v.GW = a.gw || b.gw || v.GW; v.DNS = a.dns || b.dns || v.DNS;
+    if (extra.length >= 2) { v.D1 = extra[0].name; v.D2 = extra[1].name; }
+    var rule = PRESETS[preset] ? PRESETS[preset].host : "manual";
+    if (rule === "gw") v.HOST = v.GW;
+    else if (rule === "dot1") v.HOST = v.N1.split(".").slice(0, 3).join(".") + ".1";
+    var warn = [];
+    if (a.ip.split(".").slice(0, 3).join(".") !== b.ip.split(".").slice(0, 3).join(".")) warn.push("node1 and node2 look like they are on different networks; check that both use the same hypervisor network");
+    if (rule === "manual") warn.push("enter your computer's address in the last address field");
+    setLab(v); detected = true; store.set("detected", true);
+    var keepA = $("#det-n1").value, keepB = $("#det-n2").value;
+    renderLabForm(); $("#det-n1").value = keepA; $("#det-n2").value = keepB;
+    rerenderDynamic();
+    msg = $("#det-msg");
+    msg.className = "det-msg " + (warn.length ? "bad" : "ok");
+    msg.textContent = "Filled in. " + (warn.length ? "Also: " + warn.join("; ") + "." : "Every command on this page now uses these values.");
+  }
+  function renderSetup() {
+    var steps = [], cur = null, code = null, osOpen = false;
+    var OSNAME = { mac: "macOS", win: "Windows", linux: "Linux" };
+    $("#tpl-setup").textContent.split("\n").forEach(function (l) {
+      if (l.indexOf("@step ") === 0) { if (osOpen && cur) { cur.html += "</div>"; osOpen = false; } cur = { title: l.slice(6), html: "" }; steps.push(cur); return; }
+      if (!cur) return;
+      if (l.indexOf("@os ") === 0) {
+        if (osOpen) { cur.html += "</div>"; osOpen = false; }
+        var o = l.slice(4).trim();
+        if (OSNAME[o]) { cur.html += '<div class="os-block" data-os="' + o + '"><div class="eyebrow">' + OSNAME[o] + "</div>"; osOpen = true; }
+        return;
+      }
+      if (l.trim() === "@labtool") { cur.html += '<div id="labtool-slot"></div>'; return; }
+      if (l.trim() === "```") { if (code === null) code = []; else { cur.html += term(code.join("\n")); code = null; } return; }
+      if (code !== null) code.push(l); else cur.html += tok(l) + "\n";
+    });
+    $("#setup-body").innerHTML = steps.map(function (st, i) {
+      return '<div class="setup-step"><div class="n">' + (i + 1) + '</div><div class="body"><h3>' + esc(st.title) + "</h3>" + st.html + "</div></div>";
+    }).join("");
+    var slot = $("#labtool-slot"); if (slot) slot.appendChild(labEl);
+    applyOs();
+  }
+  document.addEventListener("input", function (e) {
+    var k = e.target.getAttribute && e.target.getAttribute("data-lab");
+    if (!k) return;
+    LAB[k] = e.target.value.trim() || DEF[k];
+    store.set("lab", LAB);
+    var id = e.target.id, pos = e.target.selectionStart;
+    rerenderDynamic();
+    var el = document.getElementById(id);
+    if (el && document.activeElement !== el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch (err) {} }
+  });
+  document.addEventListener("change", function (e) {
+    if (e.target.id !== "lab-preset") return;
+    preset = e.target.value; store.set("preset", preset);
+    if (PRESETS[preset] && !detected) setLab(Object.assign({}, PRESETS[preset].v));
+    if (PRESETS[preset] && detected) {
+      var rule = PRESETS[preset].host, v = Object.assign({}, LAB);
+      if (rule === "gw") v.HOST = v.GW; else if (rule === "dot1") v.HOST = v.N1.split(".").slice(0, 3).join(".") + ".1";
+      setLab(v);
+    }
+    renderLabForm(); rerenderDynamic();
+  });
+  document.addEventListener("click", function (e) { if (e.target.id === "det-go") runDetect(); });
+
+  function renderOsPick() {
+    $("#os-pick").innerHTML = OSES.map(function (o) { return '<button type="button" data-os-pick="' + o[0] + '" aria-pressed="' + (o[0] === osPick) + '">' + o[1] + "</button>"; }).join("");
+  }
+  function applyOs() { $$(".os-block").forEach(function (b) { b.hidden = !(osPick === "all" || b.getAttribute("data-os") === osPick); }); }
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-os-pick]");
+    if (!b) return;
+    osPick = b.getAttribute("data-os-pick"); store.set("os", osPick);
+    if (preset !== "custom" && !presetFits(preset)) {
+      preset = OS_DEFAULT[osPick]; store.set("preset", preset);
+      if (!detected) setLab(Object.assign({}, PRESETS[preset].v));
+      else { var rule = PRESETS[preset].host, v = Object.assign({}, LAB); if (rule === "gw") v.HOST = v.GW; else if (rule === "dot1") v.HOST = v.N1.split(".").slice(0, 3).join(".") + ".1"; setLab(v); }
+    }
+    renderOsPick(); renderLabForm(); rerenderDynamic(); applyOs();
+  });
+
+  /* ---------- PATH view ---------- */
+  var currentMod = MODS[0].id;
+  function renderRail() {
+    $("#mod-rail").innerHTML = MODS.map(function (m, i) {
+      return '<button type="button" data-mod="' + m.id + '"' + (m.id === currentMod ? ' aria-current="true"' : "") + '><span class="k">' + pad2(i) + "</span>" + esc(m.title) + '<span class="tick"></span></button>';
+    }).join("");
+    var cur = $('#mod-rail [aria-current="true"]');
+    if (cur && cur.scrollIntoView) try { cur.scrollIntoView({ block: "nearest", inline: "nearest" }); } catch (e) {}
+  }
+  function renderModule() {
+    var i = MODS.findIndex(function (m) { return m.id === currentMod; }), m = MODS[i];
+    var flags = '<div class="scroll-x"><table class="flags"><thead><tr><th>Command</th><th>Flag / form</th><th>What it does</th></tr></thead><tbody>' +
+      m.cmds.map(function (c) { return "<tr><td>" + esc(c.cmd) + "</td><td><code>" + esc(tok(c.flag)) + "</code></td><td>" + esc(c.meaning) + "</td></tr>"; }).join("") + "</tbody></table></div>";
+    var drills = m.items.map(function (t, j) { return taskCard(t, j + 1, modKey(m, j)); }).join("");
+    var prev = MODS[i - 1], next = MODS[i + 1];
+    $("#mod-body").innerHTML =
+      '<div><div class="eyebrow">Module ' + pad2(i) + " · " + esc(m.obj) + '</div><h2 style="margin-top:8px">' + esc(m.title) + "</h2></div>" +
+      '<div class="prose">' + m.paras.map(function (p) { return "<p>" + inline(p) + "</p>"; }).join("") + "</div>" +
+      '<div class="stack"><h3>Flags you need</h3>' + flags + "</div>" +
+      '<div class="stack"><h3>Drills</h3><p class="muted" style="font-size:14px">Run these on your lab VMs. Open the hints before the solution; they name the command without giving the whole answer.</p>' + drills + "</div>" +
+      '<div class="row" style="justify-content:space-between">' +
+      (prev ? '<button class="btn" type="button" data-mod-go="' + prev.id + '">← ' + esc(prev.title) + "</button>" : "<span></span>") +
+      (next ? '<button class="btn primary" type="button" data-mod-go="' + next.id + '">' + esc(next.title) + " →</button>" : '<a class="btn primary" href="#exams" data-go="exams">Try a mock exam →</a>') + "</div>";
+  }
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-mod],[data-mod-go]");
+    if (!b) return;
+    go("mod-" + (b.getAttribute("data-mod") || b.getAttribute("data-mod-go")));
+    if (b.hasAttribute("data-mod-go")) window.scrollTo(0, 0);
+  });
+
+  /* ---------- COMMANDS view ---------- */
+  function renderCmdFilter() {
+    $("#cmd-mod").innerHTML = '<option value="">All modules</option>' + MODS.map(function (m) { return '<option value="' + m.id + '">' + esc(m.title) + "</option>"; }).join("");
+  }
+  function renderCommands() {
+    var q = $("#cmd-q").value.trim().toLowerCase(), mf = $("#cmd-mod").value, groups = {}, order = [], count = 0;
+    MODS.forEach(function (m) {
+      if (mf && m.id !== mf) return;
+      m.cmds.forEach(function (c) {
+        var hay = (c.cmd + " " + c.flag + " " + c.meaning + " " + m.title).toLowerCase();
+        if (q && hay.indexOf(q) < 0) return;
+        if (!groups[c.cmd]) { groups[c.cmd] = []; order.push(c.cmd); }
+        groups[c.cmd].push({ c: c, m: m }); count++;
+      });
+    });
+    order.sort(function (a, b) { return a.localeCompare(b); });
+    $("#cmd-count").textContent = count + " flags in " + order.length + " commands";
+    $("#cmd-list").innerHTML = order.length ? order.map(function (k) {
+      var mods = []; groups[k].forEach(function (g) { if (mods.indexOf(g.m.title) < 0) mods.push(g.m.title); });
+      return '<div class="cmd-group"><h3>' + esc(k) + "<span>" + esc(mods.join(" · ")) + '</span></h3><div class="scroll-x"><table class="flags"><tbody>' +
+        groups[k].map(function (g) { return '<tr><td style="width:1%">' + esc(k) + "</td><td><code>" + esc(tok(g.c.flag)) + "</code></td><td>" + esc(g.c.meaning) + "</td></tr>"; }).join("") +
+        "</tbody></table></div></div>";
+    }).join("") : '<p class="muted">Nothing matches. Try a shorter word, or a meaning such as "extent" or "persistent".</p>';
+  }
+  $("#cmd-q").addEventListener("input", renderCommands);
+  $("#cmd-mod").addEventListener("change", renderCommands);
+
+  /* ---------- EXAMS view ---------- */
+  var currentExam = null, clockTimer = null, resetArmed = false;
+  var LIMIT = 3 * 3600 * 1000;
+  function renderExamPick() {
+    $("#exam-pick").innerHTML = EXAMS.map(function (ex) {
+      return '<button type="button" data-exam="' + ex.id + '"' + (currentExam && currentExam.id === ex.id ? ' aria-current="true"' : "") + '><span class="no">Mock exam ' + ex.id +
+        '</span><span class="nm">' + esc(ex.title) + '</span><span class="sc"></span></button>';
+    }).join("");
+  }
+  function clockState(id) { return clocks[id] || { mode: "untimed", elapsed: 0, startedAt: null, finished: false }; }
+  function used(id) { var c = clockState(id); return c.elapsed + (c.startedAt ? Date.now() - c.startedAt : 0); }
+  function remaining(id) { return LIMIT - used(id); }
+  function isLocked(id) {
+    var c = clockState(id);
+    return c.mode === "timed" && (c.startedAt || c.elapsed > 0) && !c.finished && remaining(id) > 0;
+  }
+  var lastLocked = null;
+  function fmt(ms) { var neg = ms < 0; ms = Math.abs(ms); var s = Math.floor(ms / 1000); return (neg ? "-" : "") + Math.floor(s / 3600) + ":" + pad2(Math.floor(s / 60) % 60) + ":" + pad2(s % 60); }
+  function tickClock() {
+    if (!currentExam) return;
+    var el = $("#clock-time"); if (!el) return;
+    var id = currentExam.id, c = clockState(id), timed = c.mode === "timed", r = remaining(id);
+    var state = c.finished ? "finished" : c.startedAt ? "running" : c.elapsed ? "paused" : "not started";
+    if (timed) {
+      el.textContent = fmt(Math.max(r, 0)); el.classList.toggle("low", r < 15 * 60 * 1000 && !c.finished);
+      $("#clock-lbl").textContent = c.finished ? "Finished · reboot both nodes and grade" : r <= 0 ? "Time is up · reboot both nodes and grade" : "Time remaining · " + state;
+    } else {
+      el.textContent = fmt(used(id)); el.classList.remove("low");
+      $("#clock-lbl").textContent = "Time spent · " + state;
+    }
+    var tg = $("#clock-toggle");
+    tg.textContent = c.startedAt ? "Pause" : c.elapsed ? "Resume" : "Start";
+    tg.disabled = !!c.finished || (timed && r <= 0);
+    var fin = $("#clock-finish"); if (fin) fin.hidden = !timed || c.finished || (!c.startedAt && !c.elapsed) || r <= 0;
+    var lk = isLocked(id);
+    if (lastLocked !== null && lk !== lastLocked) { lastLocked = lk; renderExam(); return; }
+    lastLocked = lk;
+  }
+  function renderExam() {
+    var ex = currentExam;
+    if (!ex) { $("#exam-body").innerHTML = ""; return; }
+    var n1 = [], n2 = [];
+    var locked = isLocked(ex.id); lastLocked = locked;
+    ex.items.forEach(function (t, i) { (t.node === "node1" ? n1 : n2).push(taskCard(t, i + 1, examKey(ex, i), locked)); });
+    var s = scores[ex.id] || {};
+    $("#exam-body").innerHTML =
+      '<div class="exam-head"><div><div class="eyebrow">Mock exam ' + ex.id + " · " + ex.items.length + " tasks · " + ex.total + ' points, scaled to 300</div><h2 style="margin-top:8px">' + esc(ex.title) + "</h2><p>" + esc(ex.blurb) + "</p></div>" +
+      '<div class="clock" role="timer" aria-live="off"><div class="seg" role="group" aria-label="Exam mode">' +
+      '<button type="button" data-mode="untimed" aria-pressed="' + (clockState(ex.id).mode !== "timed") + '">Untimed</button>' +
+      '<button type="button" data-mode="timed" aria-pressed="' + (clockState(ex.id).mode === "timed") + '">Timed · 3 h</button></div>' +
+      '<span class="lbl" id="clock-lbl"></span><span class="time" id="clock-time">0:00:00</span>' +
+      '<div class="row"><button type="button" id="clock-toggle">Start</button><button type="button" id="clock-finish" hidden>Finish exam</button><button type="button" id="clock-reset">Reset</button></div></div></div>' +
+      (labMode === "browser" ? '<div class="exam-tools">' +
+      '<div class="tool featured"><span class="badge">Browser lab</span><h4>Sit this exam in the browser</h4><p>node1 and node2 are built in this tab and the exam is staged for you. When you are done, press Reboot and grade. Your best score is recorded here.</p><button class="btn primary" type="button" data-startlab="' + ex.id + '">Start in browser</button></div>' +
+      '<div class="tool"><h4>Tasks in the lab</h4><p>The lab has its own task list, clock and solutions, so you can work from one screen. The lab uses its own addresses (node1 10.0.10.11, node2 10.0.10.12), so commands there differ from the ones below.</p></div>' +
+      '<div class="tool"><h4>Prefer real VMs?</h4><p>Switch to VM mode for the prep and grading scripts.</p><button class="btn" type="button" data-labmode="vm">Use my own VMs</button></div></div>' :
+      '<div class="exam-tools">' +
+      '<div class="tool"><h4>1 · Prep script</h4><p>Run it on node1 after reverting both VMs to baseline. It stages node2 over SSH and scrambles its root password, then removes the hostname, gateway and DNS server from node1.</p><button class="btn" type="button" data-panel="prep">Show prep script</button></div>' +
+      '<div class="tool"><h4>2 · Grading script</h4><p>Reboot both nodes, then run it on node1 as root. It checks every task, reaching node2 over SSH, and prints a score scaled to 300.</p><button class="btn" type="button" data-panel="grader">Show grading script</button></div>' +
+      '<div class="tool"><h4>3 · Record your score</h4><div class="scorebar"><span>Scaled score <input type="number" id="score-in" min="0" max="300" inputmode="numeric" placeholder="0–300" value="' + (s.last != null ? s.last : "") + '"></span>' +
+      '<span class="muted" style="font-size:13px">best <b id="score-best">' + (s.best != null ? s.best : "–") + '</b></span></div><p>Self-marked from the tasks you ticked: <b id="selfscore" style="font-variant-numeric:tabular-nums">0</b> / 300. The pass mark is 210.</p></div>' +
+      "</div>" + (hasSim ? '<p class="muted" style="font-size:13.5px;margin:-8px 0 14px">No VMs handy? <button type="button" class="linkish" data-startlab="' + ex.id + '">Sit this exam in the browser lab</button>.</p>' : "")) +
+      '<div id="exam-panel"></div>' +
+      '<details class="note" style="margin-bottom:6px"><summary style="cursor:pointer;color:var(--ink);font-weight:600">Exam environment and rules</summary><ul style="margin:10px 0 0;padding-left:20px;display:flex;flex-direction:column;gap:4px">' +
+      "<li>The nodes are <code>node1.lab.example.com</code> (" + esc(LAB.N1) + ") and <code>node2.lab.example.com</code> (" + esc(LAB.N2) + "). Names resolve through <code>/etc/hosts</code>.</li>" +
+      "<li>The root password of node1 is the one you set at installation. The root password of node2 is unknown until you reset it.</li>" +
+      "<li>Repositories: <code>http://" + esc(LAB.HOST) + ":8080/BaseOS</code> and <code>http://" + esc(LAB.HOST) + ":8080/AppStream</code>.</li>" +
+      "<li>The node2 system is the NFS server (<code>/exports/rhome</code>, <code>/exports/share</code>) and an NTP server.</li>" +
+      "<li>Extra disks on node2: <code>/dev/" + esc(LAB.D1) + "</code> and <code>/dev/" + esc(LAB.D2) + "</code>.</li>" +
+      "<li>Use <code>man</code>, <code>info</code>, <code>--help</code> and <code>/usr/share/doc</code>, as you would in the real exam. Avoid internet searches.</li>" +
+      "<li>Every change must survive a reboot. Leave SELinux in enforcing mode unless a task says otherwise.</li>" +
+      "<li>The real exam's clock cannot be paused. The timed mode here can, so pause only for real interruptions.</li></ul></details>" +
+      '<div class="nodegroup"><div class="eyebrow">node1 · ' + n1.length + " tasks</div>" + n1.join("") + "</div>" +
+      '<div class="nodegroup"><div class="eyebrow">node2 · ' + n2.length + " tasks</div>" + n2.join("") + "</div>";
+    tickClock(); refreshCounts();
+  }
+  function showPanel(which) {
+    var ex = currentExam, p = $("#exam-panel");
+    if (p.getAttribute("data-open") === which) { p.innerHTML = ""; p.removeAttribute("data-open"); syncPanelButtons(); return; }
+    var file = which === "prep" ? "prep-exam" + ex.id + ".sh" : "grade-exam" + ex.id + ".sh";
+    var script = which === "prep" ? prepScript(ex) : graderScript(ex);
+    var how = which === "prep"
+      ? ["Revert node1 and node2 to baseline and start them.", "Start the repository server on your computer.", "From your computer, run <code>ssh root@" + esc(LAB.N1) + "</code>.", "Run <code>cat &gt; /root/" + file + "</code>, paste, then press Ctrl-D.", "Run <code>bash /root/" + file + "</code>, then choose timed or untimed and start."]
+      : ["Reboot node1 and node2 and wait for both to come up.", "Log in to node1 as root, or as <code>student</code> and then <code>sudo -i</code>.", "Run <code>cat &gt; /root/" + file + "</code>, paste, then press Ctrl-D.", "Run <code>bash /root/" + file + "</code>. If node2 is unreachable, copy the script to node2 and run it there with the argument <code>node2</code>."];
+    p.innerHTML = '<div class="panel"><h3>' + file + '</h3><ol>' + how.map(function (h) { return "<li>" + h + "</li>"; }).join("") + "</ol>" + term(script) + "</div>";
+    p.setAttribute("data-open", which); syncPanelButtons();
+  }
+  function syncPanelButtons() {
+    var open = $("#exam-panel") && $("#exam-panel").getAttribute("data-open");
+    $$("[data-panel]").forEach(function (b) {
+      var w = b.getAttribute("data-panel"), label = w === "prep" ? "prep script" : "grading script";
+      b.textContent = (open === w ? "Hide " : "Show ") + label;
+    });
+  }
+  function saveClocks() { store.set("clocks", clocks); }
+  document.addEventListener("click", function (e) {
+    var t = e.target;
+    if (t.closest("#v-lab")) return;
+    var lm = t.closest("[data-labmode]");
+    if (lm) { labMode = lm.getAttribute("data-labmode"); store.set("labmode", labMode); renderModeSwitches(); if (currentExam && !$("#v-exams").hidden) renderExam(); toast(labMode === "browser" ? "Labs run in this browser" : "Labs run on your own VMs"); return; }
+    var sb = t.closest("[data-startlab]");
+    if (sb) { go("lab-exam-" + sb.getAttribute("data-startlab")); return; }
+    var pick = t.closest("[data-exam]");
+    if (pick) { go("exam-" + pick.getAttribute("data-exam")); return; }
+    var pn = t.closest("[data-panel]");
+    if (pn) { showPanel(pn.getAttribute("data-panel")); return; }
+    if (!currentExam) return;
+    var id = currentExam.id, c = clockState(id);
+    var mb = t.closest("[data-mode]");
+    if (mb) {
+      var mode = mb.getAttribute("data-mode");
+      if (mode === c.mode || (mode === "untimed" && c.mode !== "timed")) return;
+      if ((c.startedAt || c.elapsed) && !c.finished) { toast("Reset the clock before switching modes"); return; }
+      clocks[id] = { mode: mode, elapsed: 0, startedAt: null, finished: false }; saveClocks(); renderExam();
+      toast(mode === "timed" ? "Timed: 3 hours for the whole exam. Solutions lock when you press Start." : "Untimed: solutions are always available.");
+      return;
+    }
+    if (t.id === "clock-toggle") {
+      if (c.startedAt) { c.elapsed += Date.now() - c.startedAt; c.startedAt = null; } else c.startedAt = Date.now();
+      clocks[id] = c; saveClocks(); tickClock();
+    } else if (t.id === "clock-finish") {
+      if (c.startedAt) { c.elapsed += Date.now() - c.startedAt; c.startedAt = null; }
+      c.finished = true; clocks[id] = c; saveClocks(); renderExam();
+      toast("Finished in " + fmt(c.elapsed) + ". Reboot both nodes, then run the grading script.");
+    } else if (t.id === "clock-reset") {
+      if (!resetArmed) { resetArmed = true; t.textContent = "Confirm reset"; setTimeout(function () { resetArmed = false; var b = $("#clock-reset"); if (b) b.textContent = "Reset"; }, 3000); return; }
+      resetArmed = false; clocks[id] = { mode: c.mode, elapsed: 0, startedAt: null, finished: false }; saveClocks(); renderExam(); toast("Clock reset");
+    }
+  });
+  document.addEventListener("change", function (e) {
+    if (e.target.id !== "score-in" || !currentExam) return;
+    var v = parseInt(e.target.value, 10);
+    if (isNaN(v) || v < 0 || v > 300) { toast("Enter the scaled score the grading script printed, from 0 to 300"); return; }
+    var s = scores[currentExam.id] || {}; s.last = v; s.best = s.best == null ? v : Math.max(s.best, v);
+    scores[currentExam.id] = s; store.set("scores", scores);
+    $("#score-best").textContent = s.best; refreshCounts();
+    toast(v >= 210 ? "Recorded " + v + ". That is a pass." : "Recorded " + v + ". " + (210 - v) + " short of a pass.");
+  });
+
+  /* ---------- routing ---------- */
+  var VIEWS = ["start", "setup", "path", "commands", "exams", "lab"];
+  function go(token, noScroll) {
+    token = token || "start";
+    var view = token, m;
+    if ((m = /^mod-([a-z]+)$/.exec(token)) && MODS.some(function (x) { return x.id === m[1]; })) { view = "path"; currentMod = m[1]; }
+    else if ((m = /^exam-(\d+)$/.exec(token)) && EXAMS.some(function (x) { return x.id === +m[1]; })) { view = "exams"; currentExam = EXAMS.find(function (x) { return x.id === +m[1]; }); }
+    else if ((m = /^lab-exam-(\d+)$/.exec(token)) && EXAMS.some(function (x) { return x.id === +m[1]; })) { view = "lab"; labToken = +m[1]; }
+    else if (token === "lab-sandbox") { view = "lab"; labToken = null; }
+    else if (token === "lab") { view = "lab"; var act = hasSim ? window.RHLab.active() : undefined; labToken = act !== undefined ? act : store.get("labexam", null); }
+    else if (VIEWS.indexOf(token) < 0) { view = "start"; token = "start"; }
+    if (view === "exams" && !currentExam) currentExam = EXAMS[0];
+    VIEWS.forEach(function (v) { $("#v-" + v).hidden = v !== view; });
+    $$(".tabs .tab").forEach(function (a) { if (a.getAttribute("data-go") === view) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+    if (view === "path") { renderRail(); renderModule(); }
+    if (view === "exams") { renderExamPick(); renderExam(); }
+    if (view === "commands") renderCommands();
+    if (view === "setup") renderSetup();
+    if (view === "lab") { store.set("labexam", labToken); showLab(labToken); }
+    document.body.classList.toggle("in-lab", view === "lab");
+    refreshCounts();
+    try { history.replaceState(null, "", "#" + token); } catch (e) {}
+    store.set("last", token);
+    if (!noScroll) window.scrollTo(0, 0);
+  }
+  function rerenderDynamic() {
+    if (!$("#v-setup").hidden) renderSetup();
+    if (!$("#v-path").hidden) renderModule();
+    if (!$("#v-commands").hidden) renderCommands();
+    if (!$("#v-exams").hidden) renderExam();
+  }
+  document.addEventListener("click", function (e) {
+    var a = e.target.closest("[data-go]");
+    if (!a) return;
+    e.preventDefault(); go(a.getAttribute("data-go"));
+  });
+  window.addEventListener("hashchange", function () { go(location.hash.slice(1)); });
+
+  renderModeSwitches(); renderLabForm(); renderOsPick(); renderCmdFilter(); renderObjectives();
+  go(location.hash.slice(1) || "start", true);
+  clockTimer = setInterval(tickClock, 1000);
+})();
+</script>

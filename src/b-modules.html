@@ -1,0 +1,548 @@
+<script type="text/plain" id="dsl-modules">
+=== MOD essentials | Essential tools & help | Understand and use essential tools
+p: The exam has no internet access. Your documentation is what ships with the system: `man`, `info`, `--help` and `/usr/share/doc`. If you can find the right page fast, you do not need to memorize every flag.
+p: `man -k keyword` (the same as `apropos`) searches page names and descriptions. If it finds nothing, rebuild the index with `mandb`. Section numbers matter: `man 5 fstab` is the file format, `man 8 mount` is the admin command. Inside a page, `/word` searches and `n` jumps to the next hit.
+c: man | -k WORD | Search page names and descriptions (apropos)
+c: man | 5 NAME | Open section 5 (file formats), for example man 5 crontab
+c: info | NAME | GNU info manual, for example info coreutils
+c: mandb | (none) | Rebuild the man index when man -k finds nothing
+c: whatis | NAME | One-line description of a command
+c: ls | -lhZd | Long list, human sizes, SELinux context, the directory itself
+c: history | -c / !N | Clear history / rerun command N
+c: su | - USER | Switch user with a full login shell
+c: ssh | -i KEY user@host | Log in with a specific private key
+c: scp | -r SRC user@host:DST | Copy a directory tree securely over SSH
+c: sftp | user@host | Interactive secure file transfer
+c: ssh-keygen | -t ed25519 -N "" | Key pair with an empty passphrase
+c: ssh-copy-id | user@host | Append your public key to the remote authorized_keys
+### Find the right man page without a browser
+? Find which man page documents the line format of a crontab, then find the `useradd` option that sets an account expiry date.
+> `man -k crontab` lists crontab(1) and crontab(5). Section 5 is file formats.
+> Inside `man useradd`, type `/expire` and press Enter.
+! man -k crontab           # crontab (5) is the file format
+! man 5 crontab
+! man useradd              # /expire  ->  -e, --expiredate EXPIRE_DATE
+### Key-based SSH between the nodes
+? As root on node1, create an ed25519 key with no passphrase and install it for root on node2, so `ssh node2 hostname` runs without a password.
+> `ssh-keygen -t ed25519`, then `ssh-copy-id`.
+! ssh-keygen -t ed25519 -N "" -f /root/.ssh/id_ed25519
+! ssh-copy-id root@node2.lab.example.com
+! ssh root@node2.lab.example.com hostname
+### Copy files securely
+? Copy `/etc/hosts` from node1 to `/tmp/hosts.node1` on node2 over SSH, then copy it back to node1 as `/tmp/hosts.back`.
+> `scp SOURCE DESTINATION`, where a remote side is written `user@host:/path`.
+! scp /etc/hosts root@node2.lab.example.com:/tmp/hosts.node1
+! scp root@node2.lab.example.com:/tmp/hosts.node1 /tmp/hosts.back
+! diff /etc/hosts /tmp/hosts.back && echo identical
+
+=== MOD files | Files, links, text & archives | Understand and use essential tools
+p: Most `find` and `grep` tasks are graded on the exact output file. Read the wording closely: same order, no blank lines, full paths, copy the files or only list them.
+p: Hard links share an inode and cannot cross file systems. Symbolic links store a path and can dangle. With `tar`, give the action (create, list, extract), then the compressor, then `f` and the archive name.
+c: find | -user NAME | Files owned by a user
+c: find | -group NAME | Files owned by a group
+c: find | -size +3M / -size -10k | Larger than 3 MiB / smaller than 10 KiB (sizes round up to the unit)
+c: find | -perm -4000 | SUID bit set; the leading - means "at least these bits"
+c: find | -perm -2000 | SGID bit set
+c: find | -type f / -type d | Regular files / directories
+c: find | -mmin -60 / -mtime +7 | Changed in the last hour / more than 7 days ago
+c: find | -exec cp -a {} DIR \; | Run a command on every match
+c: grep | -i / -v / -w / -n | Ignore case / invert / whole word / line numbers
+c: grep | -E "^(Error|Warn)" | Extended regex with anchors and alternation
+c: grep | -r PATTERN DIR | Recursive search
+c: tar | -cvf a.tar DIR | Create an uncompressed archive
+c: tar | -czf / -cjf / -cJf | Create with gzip / bzip2 / xz
+c: tar | -tf a.tar | List contents
+c: tar | -xf a.tar -C DIR | Extract into DIR
+c: ln | -s TARGET LINK | Symbolic (soft) link; drop -s for a hard link
+c: cp | -a | Archive copy: keeps mode, owner and timestamps, recursive
+c: wc | -l | Count lines
+c: sort | -u / -n / -r | Unique / numeric / reverse
+c: uniq | -c | Count adjacent duplicates (sort first)
+c: cut | -d: -f1 | Split on a delimiter, keep field 1
+c: vim | :%s/old/new/g | Replace everywhere in the file
+c: vim | dd / yy / p / u / :set nu | Delete a line / yank / paste / undo / show line numbers
+### Copy everything a user owns
+? Create user `drill1` and three files they own under `/tmp/d1/`. Then copy every regular file owned by `drill1` anywhere on the system into `/root/drill1-files/`, keeping attributes.
+> `find / -user drill1 -type f` lists them. Hide errors from /proc with `2>/dev/null`.
+! useradd drill1; mkdir -p /tmp/d1 /root/drill1-files
+! for i in 1 2 3; do touch /tmp/d1/f$i; done; chown drill1 /tmp/d1/f*
+! find / -user drill1 -type f -exec cp -a {} /root/drill1-files/ \; 2>/dev/null
+! ls -l /root/drill1-files
+### Archive and verify
+? Create `/root/etc-backup.tar.xz` containing `/etc`, then prove `etc/fstab` is inside without extracting.
+> For xz, use the capital `J` option. The `tar` command strips the leading `/` for you.
+! tar -cJf /root/etc-backup.tar.xz /etc
+! tar -tJf /root/etc-backup.tar.xz | grep etc/fstab
+### Exact grep output
+? Write every line of `/etc/services` containing `ssh` (any case) into `/root/ssh-lines`, keeping the original order.
+> `grep -i` ignores case. Redirect with `>` so the file holds only the matching lines.
+! grep -i ssh /etc/services > /root/ssh-lines
+! wc -l /root/ssh-lines
+
+=== MOD users | Users, groups & sudo | Manage users and groups
+p: Accounts live in `/etc/passwd`, hashes in `/etc/shadow`, groups in `/etc/group`. New-user defaults come from `/etc/login.defs` and `/etc/default/useradd`, and `/etc/skel` is copied into each new home directory.
+p: Watch primary versus secondary groups. `usermod -G` replaces the secondary list; `usermod -aG` appends to it. "No interactive shell" means `/sbin/nologin`.
+c: useradd | -u UID | Specific UID
+c: useradd | -G g1,g2 | Secondary groups
+c: useradd | -s /sbin/nologin | No interactive login
+c: useradd | -d DIR / -M / -m | Home path / do not create it / create it
+c: useradd | -e YYYY-MM-DD | Account expiry date
+c: usermod | -aG GROUP | Append a secondary group
+c: usermod | -L / -U | Lock / unlock the password
+c: groupadd | -g GID | Group with a specific GID
+c: passwd | USER | Set a password interactively
+c: passwd | -S USER | Password status (LK = locked)
+c: chpasswd | (stdin user:pass) | Set passwords from stdin, one user:password pair per line
+c: chage | -M 90 / -m 1 / -W 7 | Max days / min days / warning days
+c: chage | -E YYYY-MM-DD / -d 0 | Account expiry / force a change at next login
+c: chage | -l USER | Show ageing details
+c: visudo | -cf FILE | Syntax-check a sudoers file
+c: sudo | -l -U USER | Show what USER may run
+c: id | USER | UID, primary and secondary groups
+c: userdel | -r USER | Delete a user with their home directory and mail spool
+c: groupdel / groupmod | GROUP / -n NEW OLD | Delete / rename a group
+### A group, two members and a locked-out user
+? Create group `ops`. Create users `amy` and `ben` with `ops` as a secondary group, and `cal`, who has no interactive shell and is not in `ops`. All passwords: `redhat`.
+> `useradd -G GROUP` sets a secondary group; `-s /sbin/nologin` blocks interactive logins.
+> Set several passwords at once with `echo "user:password" | chpasswd` in a loop.
+! groupadd ops
+! useradd -G ops amy; useradd -G ops ben; useradd -s /sbin/nologin cal
+! for u in amy ben cal; do echo "$u:redhat" | chpasswd; done
+! id amy; getent passwd cal
+### Password policy
+? Make passwords of every user created from now on expire after 30 days. Then force `amy` to choose a new password at next login.
+> New users take their policy from `/etc/login.defs`. Existing users need `chage`.
+! sed -i "s/^PASS_MAX_DAYS.*/PASS_MAX_DAYS   30/" /etc/login.defs
+! chage -d 0 amy
+! chage -l amy
+### Passwordless sudo for a group
+? Let members of `ops` run any command as root without a password.
+> A group rule starts with `%` and goes in a file under `/etc/sudoers.d/`.
+> The rule is `%ops ALL=(ALL) NOPASSWD: ALL`. Check the file with `visudo -cf`.
+! echo "%ops ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/ops
+! visudo -cf /etc/sudoers.d/ops
+! sudo -l -U amy
+### Remove an account
+? Delete user `cal` together with their home directory, then confirm the account is gone.
+> `userdel -r` also removes the home directory.
+! userdel -r cal
+! id cal                  # id: 'cal': no such user
+
+=== MOD perms | Permissions, special bits & ACLs | Manage security
+p: Octal permissions count read as 4, write as 2 and execute as 1, for the owner, the group and others. A fourth leading digit holds the special bits: SUID 4, SGID 2, sticky 1. SGID on a directory makes new files inherit the directory's group, which is what every "collaborative directory" task wants. Sticky stops users deleting each other's files.
+p: ACLs grant access to extra users and groups. `setfacl` and `getfacl` come from the `acl` package. A `+` after the mode in `ls -l` means an ACL is set. Default ACLs (`d:`) on a directory are copied onto new files created inside it.
+c: chmod | 2770 DIR | rwx for owner and group, SGID, nothing for others
+c: chmod | 3770 DIR | As above plus sticky
+c: chmod | g+s / o+t / u+s | Add SGID / sticky / SUID symbolically
+c: chown | user:group FILE | Owner and group
+c: chgrp | GROUP FILE | Group only
+c: umask | 027 | New files 640 and new dirs 750 in this shell
+c: setfacl | -m u:NAME:rw FILE | Give a user rw through an ACL
+c: setfacl | -m u:NAME:- FILE | Deny a user all access
+c: setfacl | -m d:g:NAME:rwx DIR | Default ACL inherited by new files
+c: setfacl | -x u:NAME / -b | Remove one entry / remove all ACLs
+c: getfacl | FILE | Show ACL entries and the mask
+c: stat | -c "%a %U %G" FILE | Octal mode, owner and group
+### Collaborative directory
+? Create `/srv/ops` with group `ops`. Members can read, write and enter it, others get nothing, and new files get group `ops` automatically.
+> Set the group with `chgrp`, then use the mode `2770`: the leading 2 is SGID.
+! mkdir -p /srv/ops
+! chgrp ops /srv/ops
+! chmod 2770 /srv/ops
+! ls -ld /srv/ops          # drwxrws---
+### ACL on a copy of fstab
+? Copy `/etc/fstab` to `/var/tmp/fstab`, owned by root:root. Nobody may execute it, `amy` can read and write it, `ben` has no access, and everyone else can read it.
+> Set the normal mode first (`644`), then add one ACL entry per user with `setfacl -m`.
+> `u:ben:---` denies a named user everything, even though others can read.
+! cp /etc/fstab /var/tmp/fstab
+! chown root:root /var/tmp/fstab; chmod 644 /var/tmp/fstab
+! setfacl -m u:amy:rw- -m u:ben:--- /var/tmp/fstab
+! getfacl /var/tmp/fstab
+### umask for one user
+? Make new files created by `ben` default to `rw-------` and new directories to `rwx------`.
+> That is umask `077`. Put it in their `~/.bashrc` so every login gets it.
+! echo "umask 077" >> /home/ben/.bashrc
+! su - ben -c umask       # 0077
+
+=== MOD scripting | Shell scripting | Create simple shell scripts
+p: Scripts start with `#!/bin/bash`, need the execute bit, and read their arguments as `$1`, `$2`, all of them as `"$@"` and the count as `$#`. Every command sets an exit code in `$?`: zero means success.
+p: Exam scripts are short: loop over input, test something, print or redirect. Put them exactly where the task says, often `/usr/local/bin`, which is on every user's PATH.
+c: bash | -n FILE / -x FILE | Syntax check / trace every line
+c: [ ] | -f / -d / -x | File exists / directory exists / executable
+c: [ ] | -z / -n | String empty / not empty
+c: [ ] | -eq -ne -lt -gt | Integer comparison
+c: for | for u in "$@"; do ...; done | Loop over arguments
+c: while | while read -r line; do ...; done < FILE | Loop over the lines of a file
+c: if | if cmd; then ...; else ...; fi | Branch on an exit code
+c: case | case "$1" in a) ...;; *) ...;; esac | Match a word
+c: exit | N | Leave with status N
+c: echo | "msg" >&2 | Print to stderr
+### Argument checker
+? Write `/usr/local/bin/greet`. With no argument it prints `Usage: greet NAME` to stderr and exits 1; otherwise it prints `Hello, NAME`.
+> `$#` is the number of arguments. Send the usage line to stderr with `>&2`.
+! cat > /usr/local/bin/greet <<"EOF"
+! #!/bin/bash
+! if [ $# -eq 0 ]; then
+!   echo "Usage: greet NAME" >&2
+!   exit 1
+! fi
+! echo "Hello, $1"
+! EOF
+! chmod 755 /usr/local/bin/greet
+! /usr/local/bin/greet; echo $?; /usr/local/bin/greet student
+### Users from a file
+? Given `/root/newusers.txt` with one username per line, write `/root/mkusers.sh` that creates each missing user and sets their password to `redhat`. Skip blank lines.
+> `while read -r u; do ... done < FILE` reads one line at a time.
+> `id "$u"` fails for a user that does not exist, so `id "$u" || useradd "$u"` creates only missing users.
+! cat > /root/mkusers.sh <<"EOF"
+! #!/bin/bash
+! while read -r u; do
+!   [ -z "$u" ] && continue
+!   id "$u" &>/dev/null || useradd "$u"
+!   echo "$u:redhat" | chpasswd
+! done < /root/newusers.txt
+! EOF
+! chmod +x /root/mkusers.sh
+
+=== MOD boot | Boot, targets & root recovery | Operate running systems
+p: In systemd, targets replace runlevels: `multi-user.target` is text mode, `graphical.target` is the desktop. `systemctl set-default` changes what boots next time; `systemctl isolate` switches now.
+p: Expect a root password reset. At the GRUB menu press `e`, add `rd.break` to the end of the line that starts with `linux`, and boot with Ctrl+X. Remount `/sysroot` read-write, `chroot` into it, set the password, and run `touch /.autorelabel` so SELinux relabels the changed shadow file. Skip the relabel and root may still be unable to log in.
+c: systemctl | reboot / poweroff | Restart or shut down cleanly
+c: systemctl | set-default multi-user.target | Boot to text mode
+c: systemctl | get-default | Show the default target
+c: systemctl | isolate rescue.target | Switch target now
+c: GRUB kernel line | systemd.unit=rescue.target | Boot into another target once
+c: systemctl | enable --now SVC | Enable at boot and start now
+c: systemctl | mask / unmask SVC | Make a unit impossible to start (fails if a unit file of that name is in /etc/systemd/system)
+c: systemctl | is-enabled / is-active SVC | Quick status checks
+c: systemctl | list-units --failed | Units that failed
+c: grub2-mkconfig | -o /boot/grub2/grub.cfg | Regenerate the GRUB config after editing /etc/default/grub
+c: grubby | --update-kernel=ALL --args="ARG" | Add a kernel argument to every boot entry
+c: grubby | --info=ALL / --default-kernel | All entries / the default kernel
+c: journalctl | -b -1 / -u SVC / -p err | Previous boot / one unit / errors and worse
+c: journalctl | -f / --since "1 hour ago" | Follow / time window
+c: tuned-adm | recommend / profile NAME / active | TuneD: suggested profile / set one / show the current one
+### Reset a forgotten root password
+? Break into node2 at boot and set the root password to `redhat`. The system must boot normally afterwards and root must be able to log in.
+> At the GRUB menu press `e`, move to the end of the line starting with `linux`, append `rd.break`, press Ctrl+X.
+> In the emergency shell: `mount -o remount,rw /sysroot`, `chroot /sysroot`, set the password, `touch /.autorelabel`, then `exit` twice.
+! # GRUB menu: e -> end of the "linux" line -> append  rd.break  -> Ctrl+X
+! mount -o remount,rw /sysroot
+! chroot /sysroot
+! echo "root:redhat" | chpasswd
+! touch /.autorelabel
+! exit
+! exit        # boot continues, SELinux relabels, the system reboots once
+### Boot into a different target
+? Boot node1 into `rescue.target` once from the GRUB menu, switch back to `multi-user.target` without rebooting, and confirm the default target has not changed.
+> At the GRUB menu press `e` and append `systemd.unit=rescue.target` to the line starting with `linux`.
+! # GRUB menu: e -> end of the "linux" line -> append  systemd.unit=rescue.target  -> Ctrl+X
+! # log in as root at the rescue prompt, then:
+! systemctl isolate multi-user.target
+! systemctl get-default      # still multi-user.target
+### Persistent journal
+? Make the systemd journal survive reboots.
+> Set `Storage=persistent` in a drop-in under `/etc/systemd/journald.conf.d/`, then restart `systemd-journald`.
+! mkdir -p /etc/systemd/journald.conf.d
+! printf "[Journal]\nStorage=persistent\n" > /etc/systemd/journald.conf.d/persist.conf
+! systemctl restart systemd-journald
+! ls /var/log/journal/        # a machine-id directory appears
+### TuneD profile
+? Apply the TuneD profile that TuneD recommends for this machine.
+> `tuned-adm recommend` prints the profile name; pass it to `tuned-adm profile`.
+! dnf install -y tuned; systemctl enable --now tuned
+! tuned-adm recommend
+! tuned-adm profile $(tuned-adm recommend)
+! tuned-adm active
+
+=== MOD procs | Processes, priority & scheduling | Operate running systems
+p: Know how to find a process, signal it, and change its priority. Nice values run from -20 (most favored) to 19 (least). Only root can lower one.
+p: There are three schedulers: `cron` for recurring jobs, `at` for one-off jobs, and systemd timer units. Cron fields are minute, hour, day of month, month and day of week.
+c: ps | aux / -eo pid,ni,comm --sort=-%cpu | All processes / chosen columns sorted by CPU
+c: top | P / M / k / r | Sort by CPU / by memory / kill / renice
+c: pgrep | -a NAME | PIDs and command lines by name
+c: kill | -15 PID / -9 PID | Terminate politely / force
+c: pkill | -u USER / NAME | Signal by user or name
+c: nice | -n 10 CMD | Start a command at nice 10
+c: renice | -n 5 -p PID | Change a running process
+c: crontab | -e -u USER / -l -u USER | Edit / list a user's crontab
+c: at | 03:00 tomorrow / atq / atrm N | One-shot job / list / remove
+c: systemctl | list-timers | Timers and their next run
+c: OnCalendar= | *-*-* 02:30:00 | Timer: every day at 02:30
+c: OnCalendar= | *:0/5 | Timer: every 5 minutes
+c: OnUnitActiveSec= | 10min | Timer: 10 minutes after the last run
+### Cron for a user
+? As `amy`, log the message `rhcsa-cron` with `logger` every weekday at 08:15.
+> `crontab -e -u amy` edits that user's table. Fields: minute, hour, day of month, month, day of week.
+> Weekdays are `1-5`, so the line starts `15 8 * * 1-5`.
+! crontab -e -u amy
+! # add this line:
+! 15 8 * * 1-5 /usr/bin/logger rhcsa-cron
+! crontab -l -u amy
+### A systemd timer
+? Create a timer that runs `/usr/bin/logger rhcsa-timer` every 5 minutes and starts at boot.
+> You need two units in `/etc/systemd/system/`: a oneshot `.service` and a `.timer` with the same name.
+> `OnCalendar=*:0/5` means every 5 minutes. Enable the timer, not the service.
+! cat > /etc/systemd/system/rhcsa-log.service <<"EOF"
+! [Unit]
+! Description=Log a line
+! [Service]
+! Type=oneshot
+! ExecStart=/usr/bin/logger rhcsa-timer
+! EOF
+! cat > /etc/systemd/system/rhcsa-log.timer <<"EOF"
+! [Unit]
+! Description=Every 5 minutes
+! [Timer]
+! OnCalendar=*:0/5
+! Persistent=true
+! [Install]
+! WantedBy=timers.target
+! EOF
+! systemctl daemon-reload
+! systemctl enable --now rhcsa-log.timer
+! systemctl list-timers rhcsa-log.timer
+### Tame a CPU hog
+? Start `sha1sum /dev/zero &`, find its PID, set its nice value to 15, confirm it, then kill it.
+> `pgrep NAME` prints the PID. `renice -n 15 -p PID` changes the nice value.
+! sha1sum /dev/zero &
+! pgrep -a sha1sum
+! renice -n 15 -p $(pgrep sha1sum)
+! ps -o pid,ni,comm -p $(pgrep sha1sum)
+! pkill sha1sum
+
+=== MOD software | Software: RPM repositories & Flatpak | Manage software
+p: Expect to be given repository URLs rather than a subscription, and to write a `.repo` file for them. Each repository needs an id in brackets, a `baseurl`, and `gpgcheck` (plus `gpgkey` when checking).
+p: Flatpak installs sandboxed applications from remotes such as Flathub. Remotes and applications are system-wide by default, or per user with `--user`.
+c: dnf | config-manager --add-repo URL | Write a .repo file from a URL
+c: dnf | repolist / repoinfo | Enabled repositories / details
+c: dnf | install / remove / reinstall PKG | Manage packages
+c: dnf | provides "*/semanage" | Which package ships a file
+c: dnf | search WORD / info PKG | Find / describe packages
+c: dnf | group list / group install "NAME" | Package groups
+c: dnf | history / history undo N | Transactions and rollback
+c: rpm | -qa / -qi PKG / -ql PKG | All packages / info / file list
+c: rpm | -qf /path / -qc PKG | Owning package / config files
+c: rpm | --import KEYFILE | Import a GPG key
+c: flatpak | remote-add --if-not-exists NAME URL | Add a remote (system-wide)
+c: flatpak | remote-add --user NAME URL | Add a remote for the current user only
+c: flatpak | remotes / remote-ls NAME | List remotes / apps on a remote
+c: flatpak | install -y REMOTE APPID | Install an app
+c: flatpak | list --app / uninstall APPID | Installed apps / remove one
+### Write a repo file by hand
+? Point node1 at `http://{{HOST}}:8080/BaseOS` and `http://{{HOST}}:8080/AppStream` and install `tree`.
+> Each repository is a section with `[id]`, `name=`, `baseurl=` and `gpgcheck=`.
+> The Red Hat key is `/etc/pki/rpm-gpg/RPM-GPG-KEY-redhat-release`.
+! cat > /etc/yum.repos.d/lab.repo <<"EOF"
+! [BaseOS]
+! name=BaseOS
+! baseurl=http://{{HOST}}:8080/BaseOS
+! gpgcheck=1
+! gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-redhat-release
+!
+! [AppStream]
+! name=AppStream
+! baseurl=http://{{HOST}}:8080/AppStream
+! gpgcheck=1
+! gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-redhat-release
+! EOF
+! dnf repolist
+! dnf install -y tree
+### Flathub
+? Install flatpak, add the Flathub remote system-wide, and list the remotes.
+> The VM needs internet for this one.
+! dnf install -y flatpak
+! flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+! flatpak remotes
+### Install and remove a Flatpak app
+? Install `org.gnome.Calculator` from Flathub system-wide, confirm it is listed, then remove it.
+> The first install also downloads its runtime, several hundred MB.
+! flatpak install -y flathub org.gnome.Calculator
+! flatpak list --app
+! flatpak uninstall -y org.gnome.Calculator
+
+=== MOD network | Networking & firewalld | Manage basic networking
+p: NetworkManager owns the network. Use `nmcli`, or `nmtui` if you prefer menus. Change the connection profile, then bring it up so the change applies. RHEL 10 stores profiles as keyfiles in `/etc/NetworkManager/system-connections/` and no longer supports the old ifcfg files.
+p: The firewalld service has a runtime and a permanent configuration. Add `--permanent` then `--reload`, or make the runtime change and then `--runtime-to-permanent`.
+c: nmcli | con show / dev status | Profiles / devices
+c: nmcli | con mod NAME ipv4.addresses IP/24 | Static address
+c: nmcli | con mod NAME ipv4.gateway GW ipv4.dns DNS | Gateway and DNS
+c: nmcli | con mod NAME ipv4.method manual | Static instead of DHCP
+c: nmcli | con mod NAME +ipv4.addresses IP/24 | Add a second address
+c: nmcli | con mod NAME ipv6.addresses ADDR/64 ipv6.method manual | Static IPv6
+c: nmcli | con up NAME | Apply the profile now
+c: nmcli | con add type ethernet con-name N ifname DEV | New profile
+c: hostnamectl | set-hostname FQDN | Persistent hostname
+c: ip | -br a / route | Addresses / routing table
+c: ss | -tlnp | Listening TCP ports and their processes
+c: firewall-cmd | --permanent --add-service=http | Allow a service
+c: firewall-cmd | --permanent --add-port=82/tcp | Allow a port
+c: firewall-cmd | --reload / --list-all | Apply permanent rules / show the zone
+c: firewall-cmd | --get-default-zone / --set-default-zone=Z | Zones
+### Static addressing
+? On node1 set the static address `{{N1}}/{{PFX}}`, gateway `{{GW}}`, DNS `{{DNS}}` and hostname `node1.lab.example.com`.
+> `nmcli con show` gives the profile name. It is often the device name or "Wired connection 1".
+! nmcli con show                    # note the NAME, e.g. enp0s1
+! nmcli con mod enp0s1 ipv4.addresses {{N1}}/{{PFX}} ipv4.gateway {{GW}} ipv4.dns {{DNS}} ipv4.method manual connection.autoconnect yes
+! nmcli con up enp0s1
+! hostnamectl set-hostname node1.lab.example.com
+! ip -br a; ip route; cat /etc/resolv.conf
+### Open the firewall for a web server
+? Allow HTTP and TCP port 8443 permanently on node1, then confirm.
+> Use `--permanent` with `--add-service=http` and `--add-port=8443/tcp`, then `--reload`.
+! firewall-cmd --permanent --add-service=http --add-port=8443/tcp
+! firewall-cmd --reload
+! firewall-cmd --list-all
+
+=== MOD storage | Partitions, file systems & swap | Configure local storage
+p: Use GPT unless told otherwise. `parted`, `gdisk` and `fdisk` all handle GPT. After partitioning, make a file system and a mount point, and add an `/etc/fstab` line using the UUID from `blkid`. Run `mount -a` or `findmnt --verify` before you reboot: a bad fstab line can drop the system into emergency mode. If `blkid` prints nothing for a partition you just created, the line you append gets an empty `UUID=`; run `lsblk` to confirm the partition exists (`partprobe` or `udevadm settle` makes it appear) and check the last line of `/etc/fstab` before mounting.
+p: XFS can grow but cannot shrink. An ext4 file system can grow while mounted and shrink only while unmounted. VFAT is for interoperability and needs `uid=`/`gid=` mount options if a user must write to it. Partition names get a `p` before the number on NVMe disks (`nvme0n2p1`), not on virtio disks (`vdb1`).
+c: lsblk | -f | Devices with file system type, label and UUID
+c: blkid | DEV | UUID and type of one device
+c: parted | -s DEV mklabel gpt | New GPT label (wipes the partition table)
+c: parted | -s DEV mkpart NAME xfs 1MiB 1GiB | Create a partition
+c: parted | DEV print free | Show partitions and free space
+c: fdisk / gdisk | DEV (n, t, p, w) | Interactive partitioning
+c: parted | -s DEV rm N | Delete partition N
+c: partprobe | DEV | Re-read the partition table
+c: mkfs.xfs | -L LABEL DEV | XFS with a label
+c: mkfs.ext4 | DEV | ext4
+c: mkfs.vfat | DEV | VFAT (from the dosfstools package)
+c: mkswap | DEV | Prepare a swap partition or LV
+c: swapon | -a / --show | Enable all fstab swap / list active swap
+c: mount | -a | Mount everything in fstab not yet mounted
+c: findmnt | --verify / -s PATH | Check fstab / show the fstab entry for PATH
+c: xfs_growfs | MOUNTPOINT | Grow an XFS file system to fill its device
+c: resize2fs | DEV | Grow or shrink ext4
+c: fstab | UUID=... /mnt/x xfs defaults 0 0 | Persistent mount line
+c: fstab | UUID=... none swap defaults 0 0 | Persistent swap line
+### A persistent XFS partition
+? On node2 create a 1 GiB partition on `/dev/{{D1}}`, format it XFS with label `backup`, and mount it persistently at `/backup` by UUID.
+> A blank disk needs a label first: `parted -s /dev/{{D1}} mklabel gpt`.
+! parted -s /dev/{{D1}} mklabel gpt mkpart backup xfs 1MiB 1025MiB
+! mkfs.xfs -L backup /dev/{{D1P}}1
+! mkdir /backup
+! echo "UUID=$(blkid -s UUID -o value /dev/{{D1P}}1) /backup xfs defaults 0 0" >> /etc/fstab
+! systemctl daemon-reload; mount -a; findmnt /backup
+### Add swap without removing the old
+? Add a 512 MiB swap partition on `/dev/{{D1}}` that is active now and at every boot.
+> Create the partition, run `mkswap`, add a `swap` line to `/etc/fstab` by UUID, then `swapon -a`.
+! parted -s /dev/{{D1}} mkpart swap1 linux-swap 1025MiB 1537MiB
+! mkswap /dev/{{D1P}}2
+! echo "UUID=$(blkid -s UUID -o value /dev/{{D1P}}2) none swap defaults 0 0" >> /etc/fstab
+! swapon -a; swapon --show
+
+=== MOD lvm | Logical volumes | Configure local storage
+p: The stack is physical volume, volume group, logical volume. A VG's physical extent (PE) size is fixed at creation with `vgcreate -s`. "An LV of 50 extents" means `lvcreate -l 50`; a size means `-L`.
+p: `lvextend -r` grows the LV and its file system in one step. Tasks give size ranges ("between 600 and 700 MiB") because extents round sizes; check with `lvs` and `df -h`. If the VG is full, add a PV with `vgextend` first.
+c: pvcreate | DEV | Make a physical volume
+c: vgcreate | -s 16M VG DEV | Volume group with 16 MiB extents
+c: vgextend | VG DEV | Add a PV to a VG
+c: lvcreate | -n NAME -L 500M VG | LV by size
+c: lvcreate | -n NAME -l 50 VG | LV by extent count
+c: lvcreate | -l 100%FREE | Use all free space
+c: lvextend | -r -L +200M VG/LV | Grow the LV and its file system by 200 MiB
+c: lvextend | -r -L 650M VG/LV | Grow to an absolute size
+c: lvreduce | -r -L 300M VG/LV | Shrink the LV and its file system (ext4, not XFS)
+c: pvs / vgs / lvs | -o +vg_extent_size | Summaries with extra columns
+c: vgdisplay | VG | PE size, total and free extents
+c: lvremove / vgremove / pvremove | NAME | Tear down
+### Fixed extent size
+? On node2 make VG `vgdrill` with 8 MiB extents on a new 1 GiB partition, and LV `lvdrill` of 20 extents, ext4, mounted persistently at `/drill`.
+> `vgcreate -s 8M` sets the extent size; `lvcreate -l 20` counts extents.
+> Mark the partition for LVM with `parted ... set N lvm on`.
+! parted -s /dev/{{D1}} mkpart lvm 1537MiB 2561MiB
+! parted -s /dev/{{D1}} set 3 lvm on
+! pvcreate /dev/{{D1P}}3
+! vgcreate -s 8M vgdrill /dev/{{D1P}}3
+! lvcreate -n lvdrill -l 20 vgdrill
+! mkfs.ext4 /dev/vgdrill/lvdrill
+! mkdir /drill; echo "/dev/vgdrill/lvdrill /drill ext4 defaults 0 0" >> /etc/fstab
+! mount -a; lvs vgdrill; df -h /drill
+### Grow online
+? Grow `lvdrill` by 64 MiB, file system included, without unmounting it.
+> `lvextend -r` resizes the file system in the same step, and ext4 can grow while mounted.
+! lvextend -r -L +64M vgdrill/lvdrill
+! df -h /drill
+
+=== MOD nfs | NFS & autofs | Configure local storage
+p: Clients mount NFS exports statically in fstab (type `nfs`) or on demand with autofs. The automounter reads a master map that points a parent directory at a map file; the map file lists keys (subdirectories) and where each is mounted from.
+p: A wildcard map line (`*` with `&`) serves every home directory with one entry. Install `autofs` and `nfs-utils` on the client and run `systemctl enable --now autofs`.
+c: showmount | -e SERVER | List a server's exports
+c: mount | -t nfs SERVER:/path /mnt | One-off NFS mount
+c: fstab | srv:/path /mnt nfs defaults,_netdev 0 0 | Persistent NFS mount
+c: auto.master.d | /rhome /etc/auto.rhome | Parent directory and its map (file must end in .autofs)
+c: map file | user1 -rw srv:/exports/rhome/user1 | One key to one share
+c: map file | * -rw srv:/exports/rhome/& | Wildcard: & is replaced by the key
+c: systemctl | enable --now autofs | Start the automounter
+c: exportfs | -rv | Re-export /etc/exports on the server
+### On-demand home directory
+? On node1, automount `/rhome/remoteuser1` from `node2.lab.example.com:/exports/rhome/remoteuser1`, read-write. Run any exam's prep script first so the export exists.
+> The master map entry goes in `/etc/auto.master.d/NAME.autofs`: `/rhome /etc/auto.rhome`.
+> The map line is `remoteuser1 -rw node2.lab.example.com:/exports/rhome/remoteuser1`. Enable `autofs`.
+! dnf install -y autofs nfs-utils
+! echo "/rhome /etc/auto.rhome" > /etc/auto.master.d/rhome.autofs
+! echo "remoteuser1 -rw,sync node2.lab.example.com:/exports/rhome/remoteuser1" > /etc/auto.rhome
+! systemctl enable --now autofs
+! ls /rhome/remoteuser1; findmnt /rhome/remoteuser1
+
+=== MOD selinux | SELinux | Manage security
+p: Leave SELinux in enforcing mode. When a confined service misbehaves the fix is almost always one of three things: a file has the wrong context, a port is not labelled for the service, or a boolean is off.
+p: `chcon` changes are temporary and a relabel undoes them. Write the rule with `semanage fcontext` and apply it with `restorecon`. `semanage` comes from `policycoreutils-python-utils`; `sealert` from `setroubleshoot-server`. If `semanage port -a` says the port is already defined, use `-m` to modify it.
+c: getenforce / setenforce | 0 / 1 | Current mode / permissive or enforcing until reboot
+c: /etc/selinux/config | SELINUX=enforcing | Mode at boot
+c: ls / ps | -Z | Contexts of files / processes
+c: semanage | fcontext -a -t httpd_sys_content_t "/web(/.*)?" | Persistent file-context rule
+c: semanage | fcontext -l -C | Only your local rules
+c: restorecon | -Rv PATH | Apply the rules to existing files
+c: semanage | port -a -t http_port_t -p tcp 82 | Allow a service on a port
+c: semanage | port -l | grep http_port_t | Ports labelled for httpd
+c: getsebool | -a | grep httpd | List booleans
+c: setsebool | -P NAME on | Persistent boolean
+c: ausearch | -m AVC -ts recent | Recent denials
+c: sealert | -a /var/log/audit/audit.log | Explain denials
+### Serve content from a custom directory
+? Make httpd use `/webroot` as its document root with SELinux enforcing.
+> Point every `/var/www/html` in `httpd.conf` at `/webroot`.
+> Label the directory with `semanage fcontext -a -t httpd_sys_content_t "/webroot(/.*)?"`, then `restorecon -Rv /webroot`.
+! mkdir /webroot; echo "drill" > /webroot/index.html
+! sed -i "s#/var/www/html#/webroot#g" /etc/httpd/conf/httpd.conf
+! semanage fcontext -a -t httpd_sys_content_t "/webroot(/.*)?"
+! restorecon -Rv /webroot
+! systemctl restart httpd; curl localhost
+### Non-standard port
+? Make httpd also listen on TCP 8909 and open it in the firewall.
+> Add a `Listen 8909` line, then label the port with `semanage port -a -t http_port_t -p tcp 8909`.
+> Open the port in firewalld with `--permanent` and reload.
+! echo "Listen 8909" >> /etc/httpd/conf/httpd.conf
+! semanage port -a -t http_port_t -p tcp 8909
+! firewall-cmd --permanent --add-port=8909/tcp; firewall-cmd --reload
+! systemctl restart httpd; curl localhost:8909
+
+=== MOD time | Time, logs & services | Deploy, configure, and maintain systems
+p: The chronyd service keeps time. Point it at a server with a `server` or `pool` line in `/etc/chrony.conf`, restart it, and check `chronyc sources`: `^*` marks the source in use.
+p: Logs go to the journal and, through rsyslog, to files under `/var/log`. Use `logger` to write test messages and confirm where they land.
+c: timedatectl | set-timezone Region/City | Set the time zone
+c: timedatectl | list-timezones | Valid zone names
+c: timedatectl | set-ntp true | Enable NTP sync
+c: chronyc | sources -v / tracking | Sources / sync status
+c: /etc/chrony.conf | server HOST iburst | Use a specific server
+c: /etc/chrony.conf | allow all | Serve time to other hosts
+c: logger | -p user.err "msg" | Write a test log line at a priority
+c: /etc/rsyslog.d/*.conf | *.err /var/log/errors.log | Route by priority to a file
+### Use a specific time source
+? Make node1 sync time from `node2.lab.example.com`. The exam prep scripts already make node2 an NTP server; outside an exam, do the node2 part first.
+> Replace the `pool` line in `/etc/chrony.conf` with `server node2.lab.example.com iburst`, then restart `chronyd`.
+! # node2 (skip if you ran an exam prep):
+! echo "allow all" >> /etc/chrony.conf; systemctl restart chronyd
+! firewall-cmd --permanent --add-service=ntp; firewall-cmd --reload
+! # node1:
+! sed -i "s/^pool .*/server node2.lab.example.com iburst/" /etc/chrony.conf
+! systemctl restart chronyd; chronyc sources
+### Errors to their own file
+? Send every message of priority `err` or higher, from any facility, to `/var/log/errors.log`.
+> The selector `*.err` means every facility at priority err and above. Put the rule in `/etc/rsyslog.d/`.
+! echo "*.err /var/log/errors.log" > /etc/rsyslog.d/errors.conf
+! systemctl restart rsyslog
+! logger -p user.err "drill error"; sleep 1; tail -1 /var/log/errors.log
+</script>

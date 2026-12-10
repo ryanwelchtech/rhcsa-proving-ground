@@ -1,0 +1,571 @@
+<script type="text/plain" id="dsl-exams-1">
+=== EXAM 1 | Baseline | The classic two-node layout: networking, repositories, a broken web server, users and a collaborative directory on node1; root recovery and storage on node2. Sit this one first.
+--- prep node1
+useradd jacques 2>/dev/null
+mkdir -p /opt/projects /var/tmp/jq
+for f in /opt/projects/plan.txt /var/tmp/jq/notes /etc/jq.conf /usr/local/jq.data; do echo "jacques data" > "$f"; chown jacques: "$f"; done
+mkdir -p /usr/local/share/datasets
+printf '%s\n' alpha stratosphere beta "the stratocumulus layer" gamma "" delta stratovolcano epsilon "Stratford has a capital S" zeta "lower stratosphere winds" eta > /usr/local/share/datasets/words
+sed -i 's/^Listen 80$/Listen 82/' /etc/httpd/conf/httpd.conf
+echo "Exam 1 web content" > /var/www/html/index.html
+chcon -t admin_home_t /var/www/html/index.html
+systemctl disable --now httpd >/dev/null 2>&1
+--- prep node2
+prepvg_make xfs 300M
+tuned-adm profile powersave >/dev/null 2>&1
+### node1 | 15 | Networking | Configure node1 networking
+? The node1 system has lost its network identity. Configure it as follows, using the console if you need to. All settings must persist.
+? - Hostname: `node1.lab.example.com`
+? - IPv4 address `{{N1}}/{{PFX}}`, static
+? - Gateway `{{GW}}`
+? - DNS server `{{DNS}}`
+> `nmcli con show` gives the profile name. Modify that profile, then `nmcli con up` it.
+! nmcli con show                      # note the profile NAME, e.g. enp0s1
+! nmcli con mod enp0s1 ipv4.addresses {{N1}}/{{PFX}} ipv4.gateway {{GW}} ipv4.dns {{DNS}} ipv4.method manual connection.autoconnect yes
+! nmcli con up enp0s1
+! hostnamectl set-hostname node1.lab.example.com
+! ip -br a; ip route; cat /etc/resolv.conf
+$ netok {{N1}} {{PFX}} {{GW}} {{DNS}} node1.lab.example.com
+### node1 | 10 | Software | Configure repositories on node1
+? Configure node1 to install packages from these repositories:
+? - BaseOS: `http://{{HOST}}:8080/BaseOS`
+? - AppStream: `http://{{HOST}}:8080/AppStream`
+> One `.repo` file in `/etc/yum.repos.d/` can hold both sections.
+> The Red Hat signing key is `/etc/pki/rpm-gpg/RPM-GPG-KEY-redhat-release`.
+! cat > /etc/yum.repos.d/lab.repo <<"EOF"
+! [BaseOS]
+! name=BaseOS
+! baseurl=http://{{HOST}}:8080/BaseOS
+! gpgcheck=1
+! gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-redhat-release
+!
+! [AppStream]
+! name=AppStream
+! baseurl=http://{{HOST}}:8080/AppStream
+! gpgcheck=1
+! gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-redhat-release
+! EOF
+! dnf repolist
+$ repook
+### node1 | 20 | SELinux | Fix the web server on port 82
+? Apache on node1 is installed and configured to listen on port 82, but it serves nothing. Make `http://node1.lab.example.com:82/` return the existing `/var/www/html/index.html` to clients on other hosts, and make httpd start at boot.
+? - SELinux must stay enforcing.
+? - Do not change the content of `index.html`.
+> There are three separate faults: the file's context, the port's label and the firewall. `ls -Z` and `semanage port -l` reveal the first two.
+> `restorecon -Rv /var/www/html` repairs the file. `semanage port -a -t http_port_t -p tcp 82` labels the port.
+! ls -Z /var/www/html/index.html            # admin_home_t is wrong
+! restorecon -Rv /var/www/html
+! semanage port -l | grep http_port_t       # 82 is missing
+! semanage port -a -t http_port_t -p tcp 82
+! systemctl enable --now httpd
+! firewall-cmd --permanent --add-port=82/tcp; firewall-cmd --reload
+! curl http://node1.lab.example.com:82/
+$ getenforce | grep -qx Enforcing && systemctl is-enabled -q httpd && systemctl is-active -q httpd && firewall-cmd --list-ports | grep -qw 82/tcp && curl -sf http://localhost:82/ | grep -q "Exam 1 web content"
+### node1 | 15 | Users | Users and groups
+? Create the following. All three users have the password `trootent`.
+? - Group `sysmgrs`.
+? - User `natasha` with `sysmgrs` as a secondary group.
+? - User `harry` with `sysmgrs` as a secondary group.
+? - User `sarah` with no interactive shell, not a member of `sysmgrs`.
+! groupadd sysmgrs
+! useradd -G sysmgrs natasha
+! useradd -G sysmgrs harry
+! useradd -s /sbin/nologin sarah
+! for u in natasha harry sarah; do echo "$u:trootent" | chpasswd; done
+$ ingroup natasha sysmgrs && ingroup harry sysmgrs && ! ingroup sarah sysmgrs && getent passwd sarah | cut -d: -f7 | grep -q nologin && pwok natasha trootent && pwok harry trootent && pwok sarah trootent
+### node1 | 10 | Security | Passwordless sudo for sysmgrs
+? Members of `sysmgrs` can run any command as any user through sudo without being asked for a password.
+> Put a file in `/etc/sudoers.d/` and check it with `visudo -cf`.
+! echo "%sysmgrs ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/sysmgrs
+! visudo -cf /etc/sudoers.d/sysmgrs
+! sudo -l -U natasha
+$ sudo -l -U natasha | grep -Eq "NOPASSWD: *ALL"
+### node1 | 15 | Permissions | Collaborative directory
+? Create `/common/admin` with these properties:
+? - Group owner `sysmgrs`.
+? - Members of `sysmgrs` can read, write and enter it. Nobody else except root can.
+? - Files created inside automatically belong to group `sysmgrs`.
+> The last requirement is the SGID bit on the directory.
+! mkdir -p /common/admin
+! chgrp sysmgrs /common/admin
+! chmod 2770 /common/admin
+! ls -ld /common/admin                     # drwxrws---
+$ [ "$(stat -c %G /common/admin)" = sysmgrs ] && [ $(( 0$(stat -c %a /common/admin) & 02077 )) -eq $(( 02070 )) ]
+### node1 | 10 | Scheduling | Cron job for natasha
+? As user `natasha`, run `/bin/echo hiya` every day at 14:23.
+! crontab -e -u natasha
+! # add the line:
+! 23 14 * * * /bin/echo hiya
+! crontab -l -u natasha
+$ crontab -l -u natasha 2>/dev/null | grep -Eq "^23 +14 +\* +\* +\* +/(usr/)?bin/echo +hiya"
+### node1 | 10 | Time | Synchronize time from node2
+? Make node1 an NTP client of `node2.lab.example.com`. The chronyd service must start at boot.
+! sed -i "s/^pool .*/server node2.lab.example.com iburst/" /etc/chrony.conf
+! systemctl enable chronyd; systemctl restart chronyd
+! chronyc sources
+$ grep -Eq "^(server|pool) +node2\.lab\.example\.com" /etc/chrony.conf && systemctl is-enabled -q chronyd && systemctl is-active -q chronyd
+### node1 | 20 | Storage | Automount a remote home directory
+? User `remoteuser1` (UID 1501) already exists on node1 with home directory `/rhome/remoteuser1`. The node2 system exports that home as `node2.lab.example.com:/exports/rhome/remoteuser1`.
+? Configure autofs on node1 so the directory is mounted read-write on demand when it is accessed.
+> Master map: `/rhome` pointing at a map file. Map: key `remoteuser1`, option `-rw`, location `node2.lab.example.com:/exports/rhome/remoteuser1`.
+> You need the `autofs` and `nfs-utils` packages, and the service enabled.
+! dnf install -y autofs nfs-utils
+! echo "/rhome /etc/auto.rhome" > /etc/auto.master.d/rhome.autofs
+! echo "remoteuser1 -rw,sync node2.lab.example.com:/exports/rhome/remoteuser1" > /etc/auto.rhome
+! systemctl enable --now autofs
+! su - remoteuser1 -c "pwd; touch ~/test"
+$ systemctl is-enabled -q autofs && ls /rhome/remoteuser1/ >/dev/null && findmnt -n -o SOURCE /rhome/remoteuser1 | grep -q "exports/rhome/remoteuser1" && su - remoteuser1 -c "touch /rhome/remoteuser1/.gradecheck"
+### node1 | 10 | Users | User with a fixed UID
+? Create user `alex` with UID `3456` and password `trootent`.
+! useradd -u 3456 alex
+! echo "alex:trootent" | chpasswd
+$ [ "$(id -u alex)" = 3456 ] && pwok alex trootent
+### node1 | 15 | Files | Find files by owner
+? Find every regular file owned by user `jacques` and copy it into `/root/findfiles/`, keeping its original attributes.
+> `find / -user jacques -type f`, then `-exec cp -a {} /root/findfiles/ \;`. Create the directory first.
+! mkdir -p /root/findfiles
+! find / -user jacques -type f -exec cp -a {} /root/findfiles/ \; 2>/dev/null
+! ls -la /root/findfiles
+$ for f in plan.txt notes jq.conf jq.data; do [ -f /root/findfiles/$f ] || exit 1; done
+### node1 | 10 | Files | Search text
+? Find every line of `/usr/local/share/datasets/words` that contains the string `strato` and write them to `/root/lines` in their original order. The file must contain no empty lines.
+! grep strato /usr/local/share/datasets/words > /root/lines
+! cat /root/lines
+$ diff -q <(grep strato /usr/local/share/datasets/words) /root/lines
+### node1 | 10 | Files | Archive /usr/local
+? Create a bzip2-compressed tar archive of `/usr/local` named `/root/backup.tar.bz2`.
+! tar -cjf /root/backup.tar.bz2 /usr/local
+! tar -tjf /root/backup.tar.bz2 | head
+$ tar -tjf /root/backup.tar.bz2 2>/dev/null | grep -q "^usr/local/share/datasets/words$"
+### node1 | 15 | Scripting | Script: list SUID files
+? Write `/usr/local/bin/mysearch`, executable by every user. When run, it finds every regular file under `/usr/bin` with the SUID bit set and writes their full paths, one per line, to `/root/suid.txt`, replacing any previous contents.
+> `find /usr/bin -type f -perm -4000`. Remember the shebang and `chmod 755`.
+! cat > /usr/local/bin/mysearch <<"EOF"
+! #!/bin/bash
+! find /usr/bin -type f -perm -4000 > /root/suid.txt
+! EOF
+! chmod 755 /usr/local/bin/mysearch
+! /usr/local/bin/mysearch; cat /root/suid.txt
+$ [ -x /usr/local/bin/mysearch ] && [ $(( 0$(stat -c %a /usr/local/bin/mysearch) & 1 )) -eq 1 ] && rm -f /root/suid.txt && /usr/local/bin/mysearch && diff -q <(find /usr/bin -type f -perm -4000 | sort) <(sort /root/suid.txt)
+### node1 | 10 | Users | Password expiry default
+? Passwords of all users created from now on must expire after 20 days.
+! sed -i "s/^PASS_MAX_DAYS.*/PASS_MAX_DAYS   20/" /etc/login.defs
+! grep ^PASS_MAX_DAYS /etc/login.defs
+$ grep -Eq "^PASS_MAX_DAYS\s+20\s*$" /etc/login.defs
+### node1 | 10 | Software | Flathub remote
+? Install Flatpak on node1 and add the remote `flathub` (`https://dl.flathub.org/repo/flathub.flatpakrepo`) system-wide.
+> This needs internet, which works once task 1 has restored the gateway and DNS.
+! dnf install -y flatpak
+! flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+! flatpak remotes
+$ flatpak remotes --system --columns=name 2>/dev/null | grep -qx flathub
+### node2 | 15 | Boot | Reset the root password on node2
+? Nobody knows node2's root password. Reset it to `trootent`, working from node2's console.
+> At the GRUB menu press `e`, append `rd.break` to the line starting with `linux`, press Ctrl+X.
+> `mount -o remount,rw /sysroot`, `chroot /sysroot`, `passwd`, `touch /.autorelabel`, then `exit` twice.
+! # GRUB: e -> end of the "linux" line -> append  rd.break  -> Ctrl+X
+! mount -o remount,rw /sysroot
+! chroot /sysroot
+! echo "root:trootent" | chpasswd
+! touch /.autorelabel
+! exit
+! exit
+$ pwok root trootent
+### node2 | 10 | Software | Configure repositories on node2
+? Configure node2 with the same two repositories as node1.
+! # write the same /etc/yum.repos.d/lab.repo as on node1, then:
+! dnf repolist
+$ repook
+### node2 | 15 | LVM | Resize a logical volume
+? Resize logical volume `data` in volume group `prepvg`, and its file system, to a size between 600 MiB and 700 MiB. It is mounted at `/mnt/data` and its contents must survive.
+> `lvextend -r` resizes the file system in the same step.
+! lvs prepvg
+! lvextend -r -L 650M prepvg/data
+! df -h /mnt/data
+$ inrange "$(lvmib prepvg/data)" 600 700 && mounted /mnt/data && [ "$(fsmib /mnt/data)" -ge 550 ] && grep -q "keep me" /mnt/data/keep.txt
+### node2 | 15 | Storage | Add swap
+? Add a 512 MiB swap partition on `/dev/{{D1}}`, active at boot. Do not remove or change the existing swap.
+! parted -s /dev/{{D1}} mklabel gpt
+! parted -s /dev/{{D1}} mkpart swap1 linux-swap 1MiB 513MiB
+! mkswap /dev/{{D1P}}1
+! echo "UUID=$(blkid -s UUID -o value /dev/{{D1P}}1) none swap defaults 0 0" >> /etc/fstab
+! swapon -a; swapon --show
+$ diskswap /dev/{{D1}} 480 560
+### node2 | 20 | LVM | Volume group with fixed extents
+? Using the remaining space on `/dev/{{D1}}`, create:
+? - Volume group `datastore` with a physical extent size of 16 MiB.
+? - Logical volume `database` of exactly 50 extents.
+? - An ext4 file system on it, mounted persistently at `/mnt/database`.
+> 50 extents of 16 MiB is 800 MiB. Use `lvcreate -l 50`, not `-L`.
+! parted -s /dev/{{D1}} mkpart lvm 513MiB 2561MiB
+! parted -s /dev/{{D1}} set 2 lvm on
+! pvcreate /dev/{{D1P}}2
+! vgcreate -s 16M datastore /dev/{{D1P}}2
+! lvcreate -n database -l 50 datastore
+! mkfs.ext4 /dev/datastore/database
+! mkdir /mnt/database
+! echo "/dev/datastore/database /mnt/database ext4 defaults 0 0" >> /etc/fstab
+! systemctl daemon-reload; mount -a; df -h /mnt/database
+$ [ "$(vgpe datastore)" = 16 ] && [ "$(lvmib datastore/database)" = 800 ] && mounted /mnt/database ext4
+### node2 | 10 | Tuning | Recommended TuneD profile
+? Apply the TuneD profile that TuneD recommends for node2.
+! tuned-adm recommend
+! tuned-adm profile $(tuned-adm recommend)
+! tuned-adm active
+$ systemctl is-enabled -q tuned && tuned-adm active | grep -qw "$(tuned-adm recommend)"
+
+=== EXAM 2 | Timers, ACLs and IPv6 | A systemd timer instead of cron, file ACLs, a custom document root, dual-stack networking, a user-creation script and an ext4 volume to grow.
+--- prep node1
+mkdir -p /webdata
+echo "Exam 2 web content" > /webdata/index.html
+sed -i 's#/var/www/html#/webdata#g' /etc/httpd/conf/httpd.conf
+systemctl disable --now httpd >/dev/null 2>&1
+mkdir -p /srv/exam2
+for s in a:1K b:40K c:120K d:500K e:2M f:5M; do dd if=/dev/zero of=/srv/exam2/${s%%:*}.dat bs=${s#*:} count=1 status=none; done
+--- prep node2
+prepvg_make ext4 300M
+tuned-adm profile powersave >/dev/null 2>&1
+id sshuser >/dev/null 2>&1 || useradd sshuser
+echo "sshuser:Sshpass-2026" | chpasswd
+### node1 | 15 | Networking | Dual-stack networking on node1
+? Configure node1 persistently:
+? - Hostname `node1.lab.example.com`
+? - Static IPv4 `{{N1}}/{{PFX}}`, gateway `{{GW}}`, DNS `{{DNS}}`
+? - On the same connection, the static IPv6 address `fd00:10::10/64`. IPv4 must keep working.
+! nmcli con show
+! nmcli con mod enp0s1 ipv4.addresses {{N1}}/{{PFX}} ipv4.gateway {{GW}} ipv4.dns {{DNS}} ipv4.method manual
+! nmcli con mod enp0s1 ipv6.addresses fd00:10::10/64 ipv6.method manual
+! nmcli con up enp0s1
+! hostnamectl set-hostname node1.lab.example.com
+! ip -br a
+$ netok {{N1}} {{PFX}} {{GW}} {{DNS}} node1.lab.example.com && ip -6 -o addr | grep -q "fd00:10::10/64"
+### node1 | 10 | Software | Configure repositories on node1
+? Configure BaseOS (`http://{{HOST}}:8080/BaseOS`) and AppStream (`http://{{HOST}}:8080/AppStream`) on node1.
+! # same lab.repo as in exam 1
+! dnf repolist
+$ repook
+### node1 | 20 | SELinux | Custom document root
+? The httpd service on node1 has been reconfigured to serve `/webdata`, but clients get an error. Make `http://node1.lab.example.com/` return `/webdata/index.html` to other hosts and start httpd at boot. SELinux stays enforcing, and your fix must survive a full file system relabel.
+> "Survive a relabel" rules out `chcon`. Write a rule with `semanage fcontext`, then apply it with `restorecon`.
+! ls -Zd /webdata /webdata/index.html        # default_t
+! semanage fcontext -a -t httpd_sys_content_t "/webdata(/.*)?"
+! restorecon -Rv /webdata
+! systemctl enable --now httpd
+! firewall-cmd --permanent --add-service=http; firewall-cmd --reload
+! curl http://node1.lab.example.com/
+$ getenforce | grep -qx Enforcing && systemctl is-enabled -q httpd && systemctl is-active -q httpd && semanage fcontext -l -C | grep -q "^/webdata" && firewall-cmd --list-services | grep -qw http && curl -sf http://localhost/ | grep -q "Exam 2 web content"
+### node1 | 15 | Users | Users with attributes
+? Create the following. All users have the password `flectrag`.
+? - Group `devops` with GID `4000`.
+? - User `lin`: UID `2001`, secondary group `devops`.
+? - User `max`: secondary group `devops`; the account expires on 2027-12-31.
+? - User `guest`: no interactive shell.
+! groupadd -g 4000 devops
+! useradd -u 2001 -G devops lin
+! useradd -G devops -e 2027-12-31 max
+! useradd -s /sbin/nologin guest
+! for u in lin max guest; do echo "$u:flectrag" | chpasswd; done
+! chage -l max
+$ [ "$(getent group devops | cut -d: -f3)" = 4000 ] && [ "$(id -u lin)" = 2001 ] && ingroup lin devops && ingroup max devops && chage -l max | grep -i "account expires" | grep -q 2027 && getent passwd guest | cut -d: -f7 | grep -q nologin && pwok lin flectrag && pwok max flectrag && pwok guest flectrag
+### node1 | 15 | Permissions | ACLs on a copy of fstab
+? Copy `/etc/fstab` to `/var/tmp/fstab`, then configure it so that:
+? - Owner and group are `root`.
+? - Nobody can execute it.
+? - `lin` can read and write it.
+? - `max` can neither read nor write it.
+? - All other users can read it.
+> Set the mode first, then the ACLs. A later `chmod` on the group bits changes the ACL mask.
+! cp /etc/fstab /var/tmp/fstab
+! chown root:root /var/tmp/fstab
+! chmod 644 /var/tmp/fstab
+! setfacl -m u:lin:rw- /var/tmp/fstab
+! setfacl -m u:max:--- /var/tmp/fstab
+! getfacl /var/tmp/fstab
+$ f=/var/tmp/fstab; [ "$(stat -c %U:%G $f)" = root:root ] && ! stat -c %A $f | grep -q x && getfacl -p $f 2>/dev/null | grep -qx "user:lin:rw-" && getfacl -p $f | grep -qx "user:max:---" && getfacl -p $f | grep -qx "other::r--"
+### node1 | 15 | Scheduling | systemd timer
+? Create `heartbeat.service` and `heartbeat.timer` in `/etc/systemd/system`. The service runs `/usr/bin/logger exam2-heartbeat`. The timer starts it every 10 minutes and is active after a reboot.
+> A oneshot service, a timer with `OnCalendar=*:0/10`, and `WantedBy=timers.target` in the timer's `[Install]` section.
+! cat > /etc/systemd/system/heartbeat.service <<"EOF"
+! [Unit]
+! Description=Exam 2 heartbeat
+! [Service]
+! Type=oneshot
+! ExecStart=/usr/bin/logger exam2-heartbeat
+! EOF
+! cat > /etc/systemd/system/heartbeat.timer <<"EOF"
+! [Unit]
+! Description=Heartbeat every 10 minutes
+! [Timer]
+! OnCalendar=*:0/10
+! [Install]
+! WantedBy=timers.target
+! EOF
+! systemctl daemon-reload
+! systemctl enable --now heartbeat.timer
+! systemctl list-timers heartbeat.timer
+$ systemctl is-enabled -q heartbeat.timer && systemctl is-active -q heartbeat.timer && systemctl cat heartbeat.service 2>/dev/null | grep -q "logger exam2-heartbeat" && systemctl cat heartbeat.timer | grep -Eq "^(OnCalendar|OnUnitActiveSec|OnActiveSec)=.*10"
+### node1 | 10 | Logging | Persistent journal
+? Make the systemd journal on node1 persist across reboots.
+! mkdir -p /etc/systemd/journald.conf.d
+! printf "[Journal]\nStorage=persistent\n" > /etc/systemd/journald.conf.d/persist.conf
+! systemctl restart systemd-journald
+$ ls /var/log/journal/*/system.journal >/dev/null 2>&1
+### node1 | 15 | Storage | Wildcard automount
+? The node2 system exports home directories for `remoteuser1` (UID 1501) and `remoteuser2` (UID 1502) under `node2.lab.example.com:/exports/rhome/`. Both users exist on node1 with homes `/rhome/remoteuser1` and `/rhome/remoteuser2`. Configure autofs with a single wildcard map entry so any of them is mounted read-write on demand.
+> In the map file, `*` matches any key and `&` repeats it.
+! dnf install -y autofs nfs-utils
+! echo "/rhome /etc/auto.rhome" > /etc/auto.master.d/rhome.autofs
+! echo "* -rw,sync node2.lab.example.com:/exports/rhome/&" > /etc/auto.rhome
+! systemctl enable --now autofs
+! ls /rhome/remoteuser1 /rhome/remoteuser2
+$ systemctl is-enabled -q autofs && ls /rhome/remoteuser1/ /rhome/remoteuser2/ >/dev/null && findmnt -n -o SOURCE /rhome/remoteuser2 | grep -q remoteuser2 && grep -rqsE "^\*[[:space:]]" /etc/auto.*
+### node1 | 10 | Files | Find files by size
+? Copy every file in `/srv/exam2` larger than 100 KiB and smaller than 3 MiB into `/root/sized/`. Copy nothing else.
+> `find -size` rounds a file up to whole units before comparing, so check what you get with `ls -lh`.
+! mkdir -p /root/sized
+! find /srv/exam2 -type f -size +100k -size -3M -exec cp {} /root/sized/ \;
+! ls -lh /root/sized
+$ [ "$(ls /root/sized 2>/dev/null | sort | tr "\n" " ")" = "c.dat d.dat e.dat " ]
+### node1 | 10 | Files | Login-shell report
+? Write the names of all users whose login shell is `/bin/bash` to `/root/bashusers`, one per line, sorted alphabetically. Do this after the users task.
+! grep ":/bin/bash$" /etc/passwd | cut -d: -f1 | sort > /root/bashusers
+$ diff -q <(grep ":/bin/bash$" /etc/passwd | cut -d: -f1 | sort) /root/bashusers
+### node1 | 10 | Files | gzip archive of /etc
+? Create `/root/etc.tar.gz`, a gzip-compressed tar archive of `/etc`.
+! tar -czf /root/etc.tar.gz /etc
+$ tar -tzf /root/etc.tar.gz 2>/dev/null | grep -q "^etc/fstab$"
+### node1 | 15 | Scripting | Script: create users from a list
+? Write `/usr/local/bin/mkusers`, which takes one argument: a file with one username per line.
+? - With no argument, it prints a usage message to stderr and exits with status 2.
+? - Otherwise it creates every listed user that does not exist yet, sets the password `changeme`, and forces a password change at first login.
+> `chage -d 0 USER` forces the change. `$#` holds the number of arguments.
+! cat > /usr/local/bin/mkusers <<"EOF"
+! #!/bin/bash
+! if [ $# -ne 1 ]; then
+!   echo "Usage: mkusers FILE" >&2
+!   exit 2
+! fi
+! while read -r u; do
+!   [ -z "$u" ] && continue
+!   id "$u" &>/dev/null && continue
+!   useradd "$u"
+!   echo "$u:changeme" | chpasswd
+!   chage -d 0 "$u"
+! done < "$1"
+! EOF
+! chmod 755 /usr/local/bin/mkusers
+$ [ -x /usr/local/bin/mkusers ] || exit 1
+$ /usr/local/bin/mkusers >/dev/null 2>&1; [ $? -eq 2 ] || exit 1
+$ printf "gradeu1\ngradeu2\n" > /tmp/pg-users; /usr/local/bin/mkusers /tmp/pg-users >/dev/null 2>&1
+$ r=1; id gradeu2 && pwok gradeu1 changeme && chage -l gradeu1 | grep -qi "must be changed" && r=0
+$ userdel -r gradeu1; userdel -r gradeu2; rm -f /tmp/pg-users; exit $r
+### node1 | 15 | Security | Key-based SSH for lin
+? Configure key-based authentication so that user `lin` on node1 can log in to node2 as `sshuser` without a password. The current password of `sshuser` is `Sshpass-2026`.
+> Generate the key as `lin`, not as root, then copy it with `ssh-copy-id`.
+! su - lin
+! ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519
+! ssh-copy-id sshuser@node2.lab.example.com      # accept the host key, enter Sshpass-2026
+! ssh sshuser@node2.lab.example.com hostname     # no password prompt
+! exit
+$ su - lin -c "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=5 sshuser@node2.lab.example.com true"
+### node1 | 10 | Users | Default umask for lin
+? New files created by `lin` must default to `rw-r-----` and new directories to `rwxr-x---`.
+! echo "umask 027" >> /home/lin/.bashrc
+! su - lin -c umask
+$ [ "$(su - lin -c umask 2>/dev/null)" = 0027 ]
+### node2 | 15 | Boot | Reset the root password on node2
+? Reset node2's unknown root password to `flectrag`.
+> `rd.break` on the kernel line, remount `/sysroot` read-write, `chroot`, `passwd`, `touch /.autorelabel`.
+! # GRUB: e -> append rd.break to the linux line -> Ctrl+X
+! mount -o remount,rw /sysroot; chroot /sysroot
+! echo "root:flectrag" | chpasswd
+! touch /.autorelabel; exit; exit
+$ pwok root flectrag
+### node2 | 10 | Software | Configure repositories on node2
+? Configure node2 with the same BaseOS and AppStream repositories.
+! # same lab.repo as on node1
+$ repook
+### node2 | 15 | LVM | Grow an ext4 volume online
+? Grow `prepvg/data` (ext4, mounted at `/mnt/data`) and its file system to between 950 MiB and 1050 MiB, without unmounting it.
+! lvextend -r -L 1000M prepvg/data
+! df -h /mnt/data
+$ inrange "$(lvmib prepvg/data)" 950 1050 && mounted /mnt/data ext4 && [ "$(fsmib /mnt/data)" -ge 900 ] && grep -q "keep me" /mnt/data/keep.txt
+### node2 | 20 | LVM | Volume mounted by UUID
+? Create volume group `vgweb` on `/dev/{{D1}}` (whole disk or a partition). In it, create LV `lvweb` of 600 MiB, formatted XFS, mounted at `/srv/web`, with an fstab entry that uses the file system UUID.
+! pvcreate /dev/{{D1}}
+! vgcreate vgweb /dev/{{D1}}
+! lvcreate -n lvweb -L 600M vgweb
+! mkfs.xfs /dev/vgweb/lvweb
+! mkdir -p /srv/web
+! echo "UUID=$(blkid -s UUID -o value /dev/vgweb/lvweb) /srv/web xfs defaults 0 0" >> /etc/fstab
+! systemctl daemon-reload; mount -a; df -h /srv/web
+$ inrange "$(lvmib vgweb/lvweb)" 590 610 && mounted /srv/web xfs && grep -Eq "^UUID=[^ ]+[[:space:]]+/srv/web[[:space:]]" /etc/fstab
+### node2 | 15 | Storage | Swap on a logical volume
+? In `vgweb`, create LV `swaplv` of 256 MiB and use it as additional swap, active at boot.
+! lvcreate -n swaplv -L 256M vgweb
+! mkswap /dev/vgweb/swaplv
+! echo "/dev/vgweb/swaplv none swap defaults 0 0" >> /etc/fstab
+! swapon -a; swapon --show
+$ inrange "$(lvmib vgweb/swaplv)" 250 260 && swapdev /dev/vgweb/swaplv
+### node2 | 10 | Tuning | Throughput profile
+? Set the TuneD profile on node2 to `throughput-performance`.
+! tuned-adm profile throughput-performance; tuned-adm active
+$ systemctl is-enabled -q tuned && tuned-adm active | grep -q throughput-performance
+### node2 | 10 | Time | Time zone
+? Set node2's time zone to `America/New_York`.
+! timedatectl set-timezone America/New_York
+! timedatectl
+$ [ "$(timedatectl show -p Timezone --value)" = America/New_York ]
+
+=== EXAM 3 | SELinux, boot and services | SELinux starts in permissive mode on node1, so web work done before the SELinux task breaks later. Adds kernel arguments, masking, rsyslog, an at job, a static NFS mount and a volume group that has to grow.
+--- prep node1
+mkdir -p /srv/site
+echo "Exam 3 web content" > /srv/site/index.html
+setenforce 0
+sed -i 's/^SELINUX=.*/SELINUX=permissive/' /etc/selinux/config
+printf '[Unit]\nDescription=Exam 3 batch job\n[Service]\nExecStart=/usr/bin/sha1sum /dev/zero\n[Install]\nWantedBy=multi-user.target\n' > /usr/lib/systemd/system/cpuhog.service
+systemctl daemon-reload
+systemctl enable --now cpuhog.service >/dev/null 2>&1
+pkgs at rsyslog
+systemctl enable --now atd >/dev/null 2>&1
+--- prep node2
+prepvg_make xfs 800M 1024
+tuned-adm profile powersave >/dev/null 2>&1
+### node1 | 15 | Networking | Configure node1 networking
+? Configure node1 persistently with the hostname `node1.lab.example.com`, the static IPv4 address `{{N1}}/{{PFX}}`, the gateway `{{GW}}` and the DNS server `{{DNS}}`.
+! nmcli con mod enp0s1 ipv4.addresses {{N1}}/{{PFX}} ipv4.gateway {{GW}} ipv4.dns {{DNS}} ipv4.method manual
+! nmcli con up enp0s1
+! hostnamectl set-hostname node1.lab.example.com
+$ netok {{N1}} {{PFX}} {{GW}} {{DNS}} node1.lab.example.com
+### node1 | 10 | Software | Configure repositories on node1
+? Configure BaseOS (`http://{{HOST}}:8080/BaseOS`) and AppStream (`http://{{HOST}}:8080/AppStream`) on node1.
+! # same lab.repo as in exam 1
+$ repook
+### node1 | 15 | SELinux | Enforcing mode
+? SELinux on node1 is in permissive mode. Put it in enforcing mode now and at every boot.
+! getenforce
+! setenforce 1
+! sed -i "s/^SELINUX=.*/SELINUX=enforcing/" /etc/selinux/config
+! grep ^SELINUX= /etc/selinux/config
+$ getenforce | grep -qx Enforcing && grep -Eq "^SELINUX=enforcing" /etc/selinux/config
+### node1 | 20 | SELinux | Web site on port 8909
+? Configure httpd on node1 to serve `/srv/site` as its document root on TCP port 8909 instead of 80. `http://node1.lab.example.com:8909/` must return `/srv/site/index.html` to other hosts, httpd starts at boot, and everything works with SELinux enforcing.
+> Change `Listen`, and every `/var/www/html` reference, in `/etc/httpd/conf/httpd.conf`.
+> Then a file-context rule plus `restorecon` for the directory, `semanage port` for 8909, and the firewall.
+! sed -i "s/^Listen 80$/Listen 8909/" /etc/httpd/conf/httpd.conf
+! sed -i "s#/var/www/html#/srv/site#g" /etc/httpd/conf/httpd.conf
+! semanage fcontext -a -t httpd_sys_content_t "/srv/site(/.*)?"
+! restorecon -Rv /srv/site
+! semanage port -a -t http_port_t -p tcp 8909
+! firewall-cmd --permanent --add-port=8909/tcp; firewall-cmd --reload
+! systemctl enable --now httpd
+! curl http://node1.lab.example.com:8909/
+$ getenforce | grep -qx Enforcing && systemctl is-enabled -q httpd && systemctl is-active -q httpd && semanage port -l -C | grep -qw 8909 && semanage fcontext -l -C | grep -q "^/srv/site" && firewall-cmd --list-ports | grep -qw 8909/tcp && curl -sf http://localhost:8909/ | grep -q "Exam 3 web content"
+### node1 | 10 | SELinux | Boolean
+? Allow httpd scripts and modules to open outbound network connections. The setting must survive a reboot.
+> `getsebool -a | grep httpd` lists the candidates. `-P` makes it permanent.
+! getsebool -a | grep httpd_can_network
+! setsebool -P httpd_can_network_connect on
+$ getsebool httpd_can_network_connect | grep -q "on$"
+### node1 | 10 | Services | Stop a runaway service
+? A service on node1 is burning a CPU core. Find it, stop it, and make sure it cannot be started again by anyone, even by hand.
+> `ps aux --sort=-%cpu | head` finds the process, and `systemctl status PID` names its unit.
+> "Cannot be started, even by hand" means `mask`.
+> `systemctl mask` links the unit to `/dev/null` from `/etc/systemd/system`. It refuses if a unit file of the same name already sits there; package-installed units live in `/usr/lib/systemd/system`, so masking them works.
+! ps aux --sort=-%cpu | head -3
+! systemctl status $(pgrep -o sha1sum)          # cpuhog.service
+! systemctl disable --now cpuhog.service
+! systemctl mask cpuhog.service
+$ [ "$(systemctl is-enabled cpuhog.service 2>/dev/null)" = masked ] && ! systemctl is-active -q cpuhog.service
+### node1 | 10 | Boot | Kernel argument
+? Add the kernel argument `audit_backlog_limit=8192` to every installed kernel, persistently.
+! grubby --update-kernel=ALL --args="audit_backlog_limit=8192"
+! grubby --info=ALL | grep ^args
+$ grep -qw "audit_backlog_limit=8192" /proc/cmdline
+### node1 | 15 | Users | Users with a custom home
+? Create the following, both with the password `atenorth`:
+? - User `harry`: UID `2500`, home directory `/srv/home/harry`.
+? - Group `auditors`, and user `sally` with `auditors` as a secondary group.
+> Homes outside `/home` get a generic SELinux type. If logins misbehave, `semanage fcontext -a -e /home /srv/home` followed by `restorecon -R /srv/home` gives them home-directory labels.
+! mkdir -p /srv/home
+! useradd -u 2500 -d /srv/home/harry harry
+! groupadd auditors
+! useradd -G auditors sally
+! for u in harry sally; do echo "$u:atenorth" | chpasswd; done
+! semanage fcontext -a -e /home /srv/home; restorecon -R /srv/home
+$ [ "$(id -u harry)" = 2500 ] && [ "$(getent passwd harry | cut -d: -f6)" = /srv/home/harry ] && [ -d /srv/home/harry ] && ingroup sally auditors && pwok harry atenorth && pwok sally atenorth
+### node1 | 10 | Scheduling | Monthly cron job
+? As `sally`, run `/usr/bin/logger sally-monthly` at 02:30 on the first day of every month.
+! crontab -e -u sally
+! 30 2 1 * * /usr/bin/logger sally-monthly
+$ crontab -l -u sally 2>/dev/null | grep -Eq "^30 +0?2 +1 +\* +\* +/usr/bin/logger +sally-monthly"
+### node1 | 10 | Scheduling | One-time job
+? As `harry`, schedule a one-time job for 03:00 tomorrow that runs `logger harry-at`.
+! su - harry -c "echo 'logger harry-at' | at 03:00 tomorrow"
+! atq
+$ atq | grep -qw harry && at -c "$(atq | awk "/harry/{print \$1; exit}")" | grep -q "logger harry-at"
+### node1 | 10 | Logging | Errors to a file
+? Configure rsyslog on node1 so every message with priority `err` or higher, from any facility, is also written to `/var/log/errors.log`.
+! echo "*.err /var/log/errors.log" > /etc/rsyslog.d/errors.conf
+! systemctl restart rsyslog
+! logger -p user.err test-error; sleep 1; tail -1 /var/log/errors.log
+$ logger -p user.err "pg-grader-probe" && sleep 2 && grep -q "pg-grader-probe" /var/log/errors.log
+### node1 | 10 | Security | Block root SSH logins
+? Prevent root from logging in to node1 over SSH. Other users must still be able to. From now on, reach node1 as `student` with sudo, or use the console.
+> The sshd service reads `/etc/ssh/sshd_config.d/*.conf` in name order and the first value wins. The installer may already have created `01-permitrootlogin.conf`.
+! ls /etc/ssh/sshd_config.d/
+! echo "PermitRootLogin no" > /etc/ssh/sshd_config.d/00-noroot.conf
+! sshd -t && systemctl restart sshd
+! sshd -T | grep -i permitrootlogin
+$ sshd -T 2>/dev/null | grep -qi "^permitrootlogin no$" && systemctl is-active -q sshd
+### node1 | 15 | Storage | Static NFS mount
+? Mount `node2.lab.example.com:/exports/share` at `/mnt/share` on node1, persistently through `/etc/fstab`.
+! dnf install -y nfs-utils
+! mkdir -p /mnt/share
+! echo "node2.lab.example.com:/exports/share /mnt/share nfs defaults,_netdev 0 0" >> /etc/fstab
+! systemctl daemon-reload; mount -a; df -h /mnt/share
+$ mounted /mnt/share && findmnt -n -o FSTYPE /mnt/share | grep -q nfs
+### node1 | 10 | Files | Hard and symbolic links
+? Create `/root/hosts.hard`, a hard link to `/etc/hosts`, and `/root/hosts.sym`, a symbolic link to `/etc/hosts`.
+! ln /etc/hosts /root/hosts.hard
+! ln -s /etc/hosts /root/hosts.sym
+! ls -li /etc/hosts /root/hosts.*
+$ [ "$(stat -c %i /etc/hosts)" = "$(stat -c %i /root/hosts.hard)" ] && [ "$(readlink /root/hosts.sym)" = /etc/hosts ]
+### node2 | 15 | Boot | Reset the root password on node2
+? Reset node2's unknown root password to `atenorth`.
+! # GRUB: e -> append rd.break -> Ctrl+X
+! mount -o remount,rw /sysroot; chroot /sysroot
+! echo "root:atenorth" | chpasswd
+! touch /.autorelabel; exit; exit
+$ pwok root atenorth
+### node2 | 10 | Software | Configure repositories on node2
+? Configure node2 with the same BaseOS and AppStream repositories.
+! # same lab.repo as on node1
+$ repook
+### node2 | 20 | LVM | Grow past a full volume group
+? Logical volume `prepvg/data` (XFS, mounted at `/mnt/data`) must grow to between 1450 MiB and 1550 MiB. Its volume group does not have enough free space. Use free space on `/dev/{{D2}}`.
+> `vgs prepvg` shows the free space. `parted /dev/{{D2}} print free` shows where unused space starts.
+> New partition, `pvcreate`, `vgextend prepvg`, then `lvextend -r`.
+! vgs prepvg
+! parted /dev/{{D2}} print free
+! parted -s /dev/{{D2}} mkpart prep2 1025MiB 2049MiB
+! pvcreate /dev/{{D2P}}2
+! vgextend prepvg /dev/{{D2P}}2
+! lvextend -r -L 1500M prepvg/data
+! df -h /mnt/data
+$ inrange "$(lvmib prepvg/data)" 1450 1550 && mounted /mnt/data xfs && [ "$(fsmib /mnt/data)" -ge 1400 ] && [ "$(pvcount prepvg)" -ge 2 ] && grep -q "keep me" /mnt/data/keep.txt
+### node2 | 15 | Storage | vfat for a user
+? Create a 300 MiB partition on `/dev/{{D1}}`, format it vfat, and mount it persistently at `/mnt/usb` by UUID so that user `student` (UID 1000) owns everything in it.
+> `mkfs.vfat` is in `dosfstools`. On vfat, ownership comes from the mount options `uid=` and `gid=`.
+! dnf install -y dosfstools
+! parted -s /dev/{{D1}} mklabel gpt mkpart usb fat32 1MiB 301MiB
+! mkfs.vfat /dev/{{D1P}}1
+! mkdir -p /mnt/usb
+! echo "UUID=$(blkid -s UUID -o value /dev/{{D1P}}1) /mnt/usb vfat defaults,uid=1000,gid=1000 0 0" >> /etc/fstab
+! systemctl daemon-reload; mount -a; ls -ld /mnt/usb
+$ mounted /mnt/usb vfat && findmnt -n -o OPTIONS /mnt/usb | grep -q "uid=1000" && grep -Eq "^UUID=[^ ]+[[:space:]]+/mnt/usb[[:space:]]" /etc/fstab
+### node2 | 10 | Tuning | virtual-guest profile
+? Set the TuneD profile on node2 to `virtual-guest`.
+! tuned-adm profile virtual-guest; tuned-adm active
+$ systemctl is-enabled -q tuned && tuned-adm active | grep -q virtual-guest
+</script>

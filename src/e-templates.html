@@ -1,0 +1,382 @@
+<script type="text/plain" id="tpl-prep">
+#!/bin/bash
+# RHCSA Proving Ground - Mock Exam @@EXAM@@ prep script
+# 1. Revert node1 and node2 to their "baseline" snapshots and boot both.
+# 2. Make sure the repository server on your computer is running (Lab setup, step 8).
+# 3. Run as root on node1:   bash prep-exam@@EXAM@@.sh
+# The script stages node2 over SSH first, then node1. Afterwards the root password
+# of node2 is unknown, and node1 has lost its hostname, gateway and DNS server.
+REPO="http://{{HOST}}:8080"
+D1=/dev/{{D1}}; D2=/dev/{{D2}}; D1P=/dev/{{D1P}}; D2P=/dev/{{D2P}}
+NODE2_HOST="${NODE2_HOST:-node2.lab.example.com}"
+[ "$(id -u)" -eq 0 ] || { echo "Run this as root."; exit 1; }
+
+pkgs() {
+  dnf -y -q --nogpgcheck --repofrompath=pg-base,"$REPO/BaseOS" --repofrompath=pg-app,"$REPO/AppStream" \
+    --repo=pg-base --repo=pg-app install "$@" >/dev/null 2>&1 \
+    || echo "  ! Could not install: $*  (is the repository server on your computer running?)"
+}
+
+prepvg_make() {   # prepvg_make FSTYPE LV_SIZE [PARTITION_MIB]
+  local fs=$1 size=$2 part=$3 pv="$D2"
+  if [ -n "$part" ]; then
+    parted -s "$D2" mklabel gpt mkpart prep 1MiB "$((part + 1))MiB" && udevadm settle
+    pv="${D2P}1"
+  fi
+  pvcreate -qy "$pv" >/dev/null && vgcreate -q prepvg "$pv" >/dev/null \
+    && lvcreate -qy -n data -L "$size" prepvg >/dev/null || { echo "  ! LVM setup failed on $pv."; return 1; }
+  mkfs."$fs" -q /dev/prepvg/data >/dev/null 2>&1
+  mkdir -p /mnt/data
+  echo "/dev/prepvg/data /mnt/data $fs defaults 0 0" >> /etc/fstab
+  systemctl daemon-reload
+  mount /mnt/data && echo "keep me" > /mnt/data/keep.txt
+}
+
+node2_prep() {
+  local d u
+  for d in "$D1" "$D2"; do
+    [ -b "$d" ] || { echo "  ! On node2, $d does not exist. Fix the disk names in Lab setup."; return 1; }
+    if lsblk -nr -o MOUNTPOINT "$d" | grep -q .; then
+      echo "  ! On node2, $d is in use. Revert node2 to its baseline snapshot first."; return 1
+    fi
+  done
+  wipefs -qa "$D1" "$D2"
+  pkgs nfs-utils chrony tuned
+  rm -f /etc/yum.repos.d/*.repo
+  mkdir -p /exports/rhome/remoteuser1 /exports/rhome/remoteuser2 /exports/share
+  for u in 1 2; do
+    echo "Home of remoteuser$u" > /exports/rhome/remoteuser$u/README
+    chown -R 150$u:150$u /exports/rhome/remoteuser$u
+    chmod 755 /exports/rhome/remoteuser$u
+  done
+  echo "Shared data from node2" > /exports/share/README
+  printf '/exports/rhome *(rw,sync)\n/exports/share *(rw,sync)\n' > /etc/exports
+  systemctl enable --now nfs-server >/dev/null 2>&1
+  exportfs -r
+  grep -q '^allow' /etc/chrony.conf || echo 'allow all' >> /etc/chrony.conf
+  systemctl enable chronyd >/dev/null 2>&1; systemctl restart chronyd
+  systemctl enable --now tuned >/dev/null 2>&1
+  firewall-cmd -q --permanent --add-service=nfs --add-service=mountd --add-service=rpc-bind --add-service=ntp
+  firewall-cmd -q --reload
+  # --- exam-specific staging ---
+@@NODE2@@
+  echo "root:$(openssl rand -hex 16)" | chpasswd
+  echo "  Staged node2. Its root password is now unknown."
+}
+
+node1_prep() {
+  local con dev
+  pkgs httpd policycoreutils-python-utils bzip2 tar acl
+  rm -f /etc/yum.repos.d/*.repo
+  id remoteuser1 >/dev/null 2>&1 || useradd -u 1501 -M -d /rhome/remoteuser1 remoteuser1
+  id remoteuser2 >/dev/null 2>&1 || useradd -u 1502 -M -d /rhome/remoteuser2 remoteuser2
+  systemctl enable --now firewalld >/dev/null 2>&1
+  # --- exam-specific staging ---
+@@NODE1@@
+  # --- take away node1's identity (task 1 restores it) ---
+  con=$(nmcli -t -f NAME,DEVICE con show --active | grep -v ':lo$' | head -1 | cut -d: -f1)
+  dev=$(nmcli -t -f NAME,DEVICE con show --active | grep -v ':lo$' | head -1 | cut -d: -f2)
+  nmcli con mod "$con" ipv4.gateway "" ipv4.dns ""
+  nmcli dev reapply "$dev" >/dev/null 2>&1
+  hostnamectl set-hostname localhost.localdomain
+  echo "  Staged node1."
+}
+
+echo "== RHCSA Proving Ground: staging Mock Exam @@EXAM@@ =="
+echo "Staging node2 ($NODE2_HOST) ..."
+ssh -o BatchMode=yes -o ConnectTimeout=5 root@"$NODE2_HOST" \
+  "REPO='$REPO' D1='$D1' D2='$D2' D1P='$D1P' D2P='$D2P'; $(declare -f pkgs prepvg_make node2_prep); node2_prep" \
+  || { echo "Staging node2 failed. Check root SSH from node1 to node2 (Lab setup, step 9) and the disk names."; exit 1; }
+echo "Staging node1 ..."
+node1_prep
+echo "Done. Choose timed or untimed on the exam page and begin."
+</script>
+
+<script type="text/plain" id="tpl-grader">
+#!/bin/bash
+# RHCSA Proving Ground - Mock Exam @@EXAM@@ grading script
+# Reboot node1 and node2 first. Red Hat requires configurations to persist after a reboot.
+# Then run as root on node1:
+#   bash grade-exam@@EXAM@@.sh          grade node1 here and node2 over SSH
+#   bash grade-exam@@EXAM@@.sh node1    grade only node1
+#   bash grade-exam@@EXAM@@.sh node2    grade only node2 (copy the script to node2 and run it there)
+NODE2_HOST="${NODE2_HOST:-node2.lab.example.com}"
+MODE="${1:-all}"
+TOTAL=@@TOTAL@@
+[ "$(id -u)" -eq 0 ] || { echo "Run this as root."; exit 1; }
+
+chk() { if ( eval "$4" ) >/dev/null 2>&1; then echo "PASS|$1|$2|$3"; else echo "FAIL|$1|$2|$3"; fi; }
+pwok() {      # pwok USER PASSWORD -> true if PASSWORD is USER's password
+  local h s; h=$(getent shadow "$1" | cut -d: -f2); [ -n "$h" ] || return 1
+  python3 -c 'import sys, crypt; sys.exit(0 if crypt.crypt(sys.argv[2], sys.argv[1]) == sys.argv[1] else 1)' "$h" "$2" 2>/dev/null && return 0
+  s=$(echo "$h" | cut -d'$' -f3)
+  [ "$(openssl passwd -6 -salt "$s" "$2" 2>/dev/null)" = "$h" ]
+}
+ingroup() { id -nG "$1" 2>/dev/null | tr ' ' '\n' | grep -qx "$2"; }
+inrange() { [ -n "$1" ] && [ "$1" -ge "$2" ] && [ "$1" -le "$3" ]; }
+lvmib()   { lvs --noheadings --units m --nosuffix -o lv_size "$1" 2>/dev/null | tr -d ' <' | awk '{printf "%d", $1 + 0.5}'; }
+vgpe()    { vgs --noheadings --units m --nosuffix -o vg_extent_size "$1" 2>/dev/null | tr -d ' <' | awk '{printf "%d", $1 + 0.5}'; }
+pvcount() { vgs --noheadings -o pv_count "$1" 2>/dev/null | tr -d ' '; }
+fsmib()   { df -m --output=size "$1" 2>/dev/null | tail -1 | tr -d ' '; }
+mounted() {   # mounted MOUNTPOINT [FSTYPE] -> mounted now and listed in /etc/fstab
+  findmnt -n "$1" >/dev/null || return 1
+  awk -v m="$1" '$1 !~ /^#/ && $2 == m' /etc/fstab | grep -q . || return 1
+  [ -z "$2" ] || [ "$(findmnt -n -o FSTYPE "$1" | head -1)" = "$2" ]
+}
+swapdev() {   # swapdev DEVICE -> active swap now and listed in /etc/fstab
+  local want s; want=$(readlink -f "$1") || return 1
+  swapon --show=NAME --noheadings 2>/dev/null | xargs -r -n1 readlink -f | grep -qx "$want" || return 1
+  for s in $(awk '$1 !~ /^#/ && $3 == "swap" {print $1}' /etc/fstab); do
+    s=$(echo "$s" | tr -d '"')
+    case "$s" in UUID=*|LABEL=*|PARTUUID=*) s=$(blkid -t "$s" -o device 2>/dev/null | head -1) ;; esac
+    [ -n "$s" ] && [ "$(readlink -f "$s")" = "$want" ] && return 0
+  done
+  return 1
+}
+diskswap() {  # diskswap DISK MIN_MIB MAX_MIB -> a swap partition of that size on DISK, active and persistent
+  local p mib
+  for p in $(lsblk -nrpo NAME,FSTYPE "$1" 2>/dev/null | awk '$2 == "swap" {print $1}'); do
+    mib=$(( $(lsblk -nbdo SIZE "$p") / 1048576 ))
+    inrange "$mib" "$2" "$3" && swapdev "$p" && return 0
+  done
+  return 1
+}
+repook() {
+  grep -rqs "{{HOST}}:8080/BaseOS" /etc/yum.repos.d/ && grep -rqs "{{HOST}}:8080/AppStream" /etc/yum.repos.d/ || return 1
+  dnf -q -y makecache >/dev/null 2>&1
+}
+netok() {     # netok IP PREFIX GATEWAY DNS FQDN
+  local con
+  [ "$(hostname)" = "$5" ] || return 1
+  ip -4 -o addr | grep -q " $1/$2 " || return 1
+  ip route | grep -q "^default via $3 " || return 1
+  grep -q "^nameserver $4" /etc/resolv.conf || return 1
+  con=$(nmcli -t -f NAME,DEVICE con show --active | grep -v ':lo$' | head -1 | cut -d: -f1)
+  nmcli -g ipv4.method con show "$con" | grep -qx manual
+}
+HELPERS="chk pwok ingroup inrange lvmib vgpe pvcount fsmib mounted swapdev diskswap repook netok"
+
+node1_checks() {
+@@NODE1@@
+}
+
+node2_checks() {
+@@NODE2@@
+}
+
+OUT=$(mktemp)
+echo
+echo "  RHCSA Proving Ground - Mock Exam @@EXAM@@ - $(date '+%F %H:%M')"
+echo
+case "$MODE" in
+  node1) node1_checks >>"$OUT" ;;
+  node2) node2_checks >>"$OUT" ;;
+  *)
+    node1_checks >>"$OUT"
+    ssh -o BatchMode=yes -o ConnectTimeout=5 root@"$NODE2_HOST" \
+      "$(declare -f $HELPERS node2_checks); node2_checks" >>"$OUT" 2>/dev/null
+    [ $? -eq 255 ] && echo "  !! Could not reach $NODE2_HOST as root over SSH. Copy this script to node2 and run: bash $0 node2"
+    ;;
+esac
+sort -t'|' -k2,2 "$OUT" | awk -F'|' -v total="$TOTAL" '
+  { pts = $3; graded += pts
+    if ($1 == "PASS") { got += pts; s = "\033[1;32mPASS\033[0m" } else { s = "\033[1;31mFAIL\033[0m" }
+    printf "  %s  %s  %3d pts  %s\n", s, $2, pts, $4 }
+  END {
+    scaled = int(got * 300 / total + 0.5)
+    printf "\n  Points earned : %d of %d graded (%d in this exam)\n", got, graded, total
+    printf "  Scaled score  : %d / 300   (pass mark 210)\n", scaled
+    if (graded < total) printf "  Not graded    : %d points. Grade the other node too.\n", total - graded
+    printf "  Result        : %s\n\n", (scaled >= 210 ? "\033[1;32mPASS\033[0m" : "\033[1;33mNOT YET\033[0m")
+  }'
+rm -f "$OUT"
+</script>
+
+<script type="text/plain" id="tpl-setup">
+@step What you need
+<p>A computer with hardware virtualization turned on, 16 GB of RAM if possible (8 GB works with 2 GB per VM), and about 60 GB of free disk space. A free Red Hat Developer account gives you no-cost RHEL for personal use.</p>
+<div class="scroll-x"><table class="specs"><tr><th></th><th>node1</th><th>node2</th></tr>
+<tr><td>vCPUs / RAM</td><td>2 / 2–3 GB</td><td>2 / 2–3 GB</td></tr>
+<tr><td>System disk</td><td>20 GB</td><td>20 GB</td></tr>
+<tr><td>Extra disks</td><td>None</td><td>10 GB and 5 GB, left blank</td></tr>
+<tr><td>Role in the exams</td><td>Most tasks</td><td>Root password reset, storage, NFS server and NTP server</td></tr></table></div>
+
+@step Download RHEL 10
+<p>Red Hat's EX200 page says the current exam is based on RHEL 10. Sign in at <a href="https://developers.redhat.com/products/rhel/download" target="_blank" rel="noopener">developers.redhat.com/products/rhel/download</a> and download the RHEL 10 <b>DVD ISO</b>, not the boot ISO. The DVD holds the BaseOS and AppStream repositories the exams use.</p>
+@os mac
+<ul>
+<li>Mac with Apple silicon (M1 or later): download the <code>aarch64</code> DVD.</li>
+<li>Mac with an Intel processor: download the <code>x86_64</code> DVD.</li>
+</ul>
+@os win
+<p>Download the <code>x86_64</code> DVD. RHEL 10 on x86_64 needs a CPU with x86-64-v3 support, which most Intel and AMD processors from roughly 2015 onward have.</p>
+@os linux
+<p>Download the <code>x86_64</code> DVD for an Intel or AMD PC, or <code>aarch64</code> for an Arm machine. RHEL 10 on x86_64 needs a CPU with x86-64-v3 support, which most Intel and AMD processors from roughly 2015 onward have.</p>
+@os end
+
+@step Install a hypervisor
+<p>The VMs must be able to reach each other, your computer (which serves the repository) and, for the Flatpak tasks, the internet. The recommended option for each system does all of that with its default network, so you do not have to configure networking yourself.</p>
+@os mac
+<ul>
+<li><b>Recommended: UTM</b>, free from <a href="https://mac.getutm.app" target="_blank" rel="noopener">mac.getutm.app</a>. Its default Shared Network puts the VMs on <code>192.168.64.0/24</code> with your Mac at <code>192.168.64.1</code>. When you create a VM, choose <b>Virtualize</b> (not Emulate), then Linux.</li>
+<li><b>Alternative: VMware Fusion Pro</b>, free, downloaded through a Broadcom account. Use its default NAT network, "Share with my Mac". Fusion has snapshots; UTM uses clones instead (step 10).</li>
+</ul>
+@os win
+<ul>
+<li><b>Recommended: VMware Workstation Pro</b>, free, downloaded through a Broadcom account. Use its default NAT network (VMnet8). It has snapshots.</li>
+<li><b>Alternative: VirtualBox</b>, free. Its default NAT mode keeps VMs from reaching each other, so set each VM's network adapter to <b>Bridged Adapter</b>, which puts the VMs on your home network. Bridging does not work on some Wi-Fi networks, such as many workplace and campus networks.</li>
+<li>Hyper-V's Default Switch can change its subnet after Windows restarts, which breaks static addresses, so it is a poor fit for this lab.</li>
+</ul>
+@os linux
+<ul>
+<li><b>Recommended: KVM with virt-manager.</b> Its default network puts the VMs on <code>192.168.122.0/24</code> with your computer at <code>192.168.122.1</code>, and snapshots are built in.</li>
+<li><b>Alternative: VirtualBox</b>, with each VM's network adapter set to <b>Bridged Adapter</b>, because its default NAT mode keeps VMs from reaching each other.</li>
+</ul>
+```
+# Fedora
+sudo dnf install @virtualization
+# Ubuntu or Debian
+sudo apt install virt-manager libvirt-daemon-system qemu-system-x86
+# Then, on either
+sudo systemctl enable --now libvirtd
+sudo usermod -aG libvirt $USER        # log out and back in afterwards
+```
+@os end
+
+@step Create the two VMs
+<p>Create node1 and node2 with the sizes in step 1, booting each from the RHEL DVD, and keep the hypervisor's default network. Add the two extra disks to node2 only.</p>
+@os mac
+<p>In UTM, add the extra disks in node2's settings: <b>New… → Drive</b>, interface <b>VirtIO</b>. In Fusion, use <b>Settings → Add Device → New Hard Disk</b>.</p>
+@os win
+<p>In VMware Workstation, add the extra disks with <b>VM → Settings → Add → Hard Disk</b>. In VirtualBox, use <b>Settings → Storage</b> and add two new disks to the existing controller.</p>
+@os linux
+<p>In virt-manager, name the VMs <code>node1</code> and <code>node2</code>, and add the extra disks with <b>Add Hardware → Storage</b>, bus type <b>VirtIO</b>.</p>
+@os end
+
+@step Install RHEL on both VMs
+<ul>
+<li><b>Installation Destination</b>: on node2, select only the 20 GB system disk and leave the two extra disks untouched. Automatic partitioning is fine.</li>
+<li><b>Software Selection</b>: Server or Minimal Install, without a GUI.</li>
+<li><b>Root account</b>: enable it and set a password you will remember. If the installer offers <b>Allow root SSH login with password</b>, select it; this is for the lab only. If it does not, step 9 shows how to allow it.</li>
+<li><b>User creation</b>: create <code>student</code> and make it an administrator. One task assumes this user has UID 1000.</li>
+<li><b>Network &amp; Host Name</b>: switch the network interface on and leave it on automatic (DHCP). Set the host name to <code>node1.lab.example.com</code> or <code>node2.lab.example.com</code>.</li>
+<li><b>Connect to Red Hat</b>: skip registration. The packages come from the DVD, which your computer will serve.</li>
+</ul>
+
+@step Record your lab's addresses and disks
+<p>Log in to each VM's console as root and run this command. It prints the address the VM received, its gateway, its DNS server and its disks. Paste each output into the matching box and select <b>Fill in my values</b>.</p>
+```
+ip -4 -o addr show scope global | awk '{print "ADDR=" $4; exit}'; ip route | awk '/^default/ {print "GW=" $3; exit}'; awk '/^nameserver/ {print "DNS=" $2; exit}' /etc/resolv.conf; lsblk -dnbo NAME,SIZE,TYPE | awk '$3 == "disk" {print "DISK=" $1 " " $2}'
+```
+@labtool
+<p>The addresses the VMs received from DHCP become their permanent static addresses in the next step. That keeps them working when an exam strips node1's network settings.</p>
+
+@step Make the addresses static
+<p>On each VM, find the connection name and make its current address static. Use <code>{{N1}}</code> for node1 and <code>{{N2}}</code> for node2.</p>
+```
+nmcli con show                     # note the connection NAME, for example "enp0s1"
+nmcli con mod "NAME" ipv4.method manual ipv4.addresses {{N1}}/{{PFX}} ipv4.gateway {{GW}} ipv4.dns {{DNS}}
+nmcli con up "NAME"                # on node2, use {{N2}}/{{PFX}}
+```
+<p>Then add both names to <code>/etc/hosts</code> on both VMs and check that they can reach each other:</p>
+```
+cat >> /etc/hosts <<"EOF"
+{{N1}} node1.lab.example.com node1
+{{N2}} node2.lab.example.com node2
+EOF
+ping -c1 node2.lab.example.com
+```
+
+@step Serve the DVD from your computer
+<p>Your computer plays the part of the exam's repository server: it shares the DVD's contents over HTTP on port 8080. Leave the server running whenever you practise.</p>
+@os mac
+```
+hdiutil attach ~/Downloads/rhel-10*-dvd.iso
+ls /Volumes                        # find the RHEL volume, for example RHEL-10-0-BaseOS
+python3 -m http.server 8080 --directory /Volumes/RHEL-10*
+```
+<p><code>/Volumes/RHEL-10*</code> matches the mounted DVD whatever its exact name; if <code>ls /Volumes</code> shows more than one RHEL volume, eject the others first. To confirm you are serving the right folder, <code>ls /Volumes/RHEL-10*</code> must list <code>BaseOS</code> and <code>AppStream</code>. If <code>python3</code> is missing, macOS offers to install the Command Line Tools, which include it. If macOS asks whether Python may accept incoming network connections, allow it.</p>
+@os win
+<p>In File Explorer, right-click the ISO, choose <b>Mount</b>, and note its drive letter. Then, in PowerShell:</p>
+```
+py -m http.server 8080 --directory E:\
+```
+<p>Replace <code>E:</code> with your drive letter. If <code>py</code> is not found, install Python from python.org; if you installed it from the Microsoft Store, use <code>python</code> instead of <code>py</code>. When Windows Defender Firewall asks, allow Python, including on public networks, because Windows often classes VMware's virtual adapter as public.</p>
+@os linux
+```
+sudo mkdir -p /mnt/rhel
+sudo mount -o loop,ro ~/Downloads/rhel-10*-dvd.iso /mnt/rhel
+python3 -m http.server 8080 --directory /mnt/rhel
+```
+<p>If a firewall runs on your computer, open port 8080 to the VMs with the command that matches it:</p>
+```
+sudo firewall-cmd --zone=libvirt --add-port=8080/tcp    # firewalld, with libvirt
+sudo ufw allow 8080/tcp                                 # ufw
+```
+@os end
+<p>From either VM, check that the repository answers at <code>{{HOST}}</code>, the address step 6 recorded for your computer:</p>
+```
+curl -sI http://{{HOST}}:8080/BaseOS/repodata/repomd.xml | head -1      # HTTP/1.0 200 OK
+```
+
+@step Let node1 reach node2 as root
+<p>The prep and grading scripts run on node1 and reach node2 with an SSH key. The key keeps working after an exam scrambles the root password of node2.</p>
+```
+# On node1, as root
+ssh-keygen -t ed25519 -N "" -f /root/.ssh/id_ed25519
+ssh-copy-id root@node2.lab.example.com
+ssh root@node2.lab.example.com hostname
+```
+<p>If <code>ssh-copy-id</code> is refused, root password login is off on node2. On node2's console, as root, allow it, then try again:</p>
+```
+echo "PermitRootLogin yes" > /etc/ssh/sshd_config.d/01-permitrootlogin.conf
+systemctl restart sshd
+```
+
+@step Save a clean baseline
+<p>Shut down both VMs and save their current state as <b>baseline</b>. At this point the nodes have static addresses, <code>/etc/hosts</code> entries and the SSH key, and nothing else: no repository files and no exam work. Every mock exam starts from this baseline.</p>
+@os mac
+<ul>
+<li><b>UTM</b> has no snapshots, so keep clones instead. Right-click each shut-down VM, choose <b>Clone</b>, and rename the copies <code>node1-baseline</code> and <code>node2-baseline</code>. Before each exam, delete the working node1 and node2, clone the baselines again, and rename the clones back to node1 and node2.</li>
+<li><b>VMware Fusion</b>: <b>Virtual Machine → Snapshots</b>, take a snapshot named baseline, and restore it before each exam.</li>
+</ul>
+@os win
+<ul>
+<li><b>VMware Workstation</b>: <b>VM → Snapshot → Take Snapshot</b>, name it baseline, and use <b>Revert to Snapshot</b> before each exam.</li>
+<li><b>VirtualBox</b>: in the VM's <b>Snapshots</b> view, take a snapshot named baseline, and restore it before each exam.</li>
+</ul>
+@os linux
+```
+sudo virsh snapshot-create-as node1 baseline
+sudo virsh snapshot-create-as node2 baseline
+# before each exam:
+sudo virsh snapshot-revert node1 baseline
+sudo virsh snapshot-revert node2 baseline
+```
+<p>In VirtualBox, use the VM's <b>Snapshots</b> view instead.</p>
+@os end
+
+@step Sit an exam
+<ul>
+<li>Restore both VMs to <b>baseline</b>, start them, and start the repository server on your computer.</li>
+<li>From a terminal on your computer, run <code>ssh root@{{N1}}</code>. Open an exam, copy its <b>prep script</b>, paste it into a file on node1 and run it.</li>
+<li>Choose <b>Untimed</b> to practise with solutions available, or <b>Timed</b> for 3 hours with solutions locked until you finish, as in the real exam. Mock exams have no hints.</li>
+<li>Use node2's console early: the prep script leaves its root password unknown.</li>
+<li>When you finish, reboot both nodes, then copy the <b>grading script</b> to node1 and run it.</li>
+<li>Work through every FAIL with its solution open, and restore the baseline before your next attempt.</li>
+</ul>
+@os mac
+<p>Use the Terminal app. Cmd+V pastes into the SSH session.</p>
+@os win
+<p>Windows 10 and 11 include an SSH client, so <code>ssh</code> works in PowerShell or Windows Terminal. Ctrl+V or a right-click pastes into the session.</p>
+@os linux
+<p>Use any terminal. Ctrl+Shift+V usually pastes into the session.</p>
+@os end
+```
+cat > /root/prep.sh                # paste the script, then press Ctrl-D
+bash /root/prep.sh
+# ... when you finish, reboot both nodes, then:
+cat > /root/grade.sh               # paste, then press Ctrl-D
+bash /root/grade.sh
+```
+</script>

@@ -1,0 +1,493 @@
+<title>RHCSA Proving Ground</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap">
+<style>
+/* Layout: sticky console bar with five views; study views use a left rail + reading column, exams use a ticket list. */
+:root {
+  --bg: #eef0f3;
+  --panel: #ffffff;
+  --sunk: #e4e7ec;
+  --ink: #15181c;
+  --muted: #586170;
+  --line: #d3d8df;
+  --accent: #b3202a;
+  --accent-soft: #f6e3e4;
+  --on-accent: #ffffff;
+  --n1: #1f4f9e;
+  --n1-soft: #e2eaf7;
+  --n2: #8a4f00;
+  --n2-soft: #f6ecdc;
+  --ok: #1d7448;
+  --ok-soft: #dff1e7;
+  --term-bg: #171b20;
+  --term-fg: #e3e6ea;
+  --term-dim: #8792a1;
+  --term-ok: #6fd39b;
+  --term-bad: #ff7b7b;
+  --term-prompt: #f2b866;
+  --font-display: "Bricolage Grotesque", "Avenir Next", "Segoe UI", sans-serif;
+  --font-body: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --r: 6px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #101317; --panel: #171b20; --sunk: #1e232a; --ink: #e7eaee; --muted: #9ba5b1; --line: #2b323b;
+    --accent: #ef5a61; --accent-soft: #3a1d20; --on-accent: #16090a;
+    --n1: #86aefc; --n1-soft: #1b2840; --n2: #f2b45a; --n2-soft: #382814; --ok: #57c98c; --ok-soft: #15301f;
+    --term-bg: #0a0c0f; --term-fg: #e3e6ea; --term-dim: #7f8a99; --term-ok: #6fd39b; --term-bad: #ff8585; --term-prompt: #f2b866;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #101317; --panel: #171b20; --sunk: #1e232a; --ink: #e7eaee; --muted: #9ba5b1; --line: #2b323b;
+  --accent: #ef5a61; --accent-soft: #3a1d20; --on-accent: #16090a;
+  --n1: #86aefc; --n1-soft: #1b2840; --n2: #f2b45a; --n2-soft: #382814; --ok: #57c98c; --ok-soft: #15301f;
+  --term-bg: #0a0c0f; --term-fg: #e3e6ea; --term-dim: #7f8a99; --term-ok: #6fd39b; --term-bad: #ff8585; --term-prompt: #f2b866;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { background: var(--bg); color: var(--ink); font: 15px/1.6 var(--font-body); }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--panel); }
+a { color: var(--accent); }
+h1, h2, h3, h4 { font-family: var(--font-display); line-height: 1.15; text-wrap: balance; margin: 0; letter-spacing: -0.01em; }
+h1 { font-size: clamp(30px, 5vw, 48px); font-weight: 800; }
+h2 { font-size: 26px; font-weight: 700; }
+h3 { font-size: 19px; font-weight: 700; }
+h4 { font-size: 15px; font-weight: 700; }
+p { margin: 0; }
+code { font-family: var(--font-mono); font-size: 0.88em; background: var(--sunk); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+.wrap { max-width: 1180px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.eyebrow { font: 600 11px/1.2 var(--font-mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+.muted { color: var(--muted); }
+.stack { display: flex; flex-direction: column; gap: 14px; }
+.row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+
+/* top bar */
+.top { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; background: var(--panel); border-bottom: 1px solid var(--line); }
+.top .wrap { display: flex; align-items: center; gap: 18px; min-height: 58px; flex-wrap: wrap; padding-block: 6px; }
+.brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--ink); }
+.brand-mark { width: 30px; height: 30px; border-radius: 5px; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; font: 700 13px var(--font-mono); }
+.brand b { font: 800 17px var(--font-display); letter-spacing: -0.01em; }
+.brand small { display: block; font: 500 11px var(--font-mono); color: var(--muted); letter-spacing: 0.02em; }
+.tabs { display: flex; gap: 2px; flex-wrap: wrap; margin-left: auto; }
+.tab { font: 500 14px var(--font-body); color: var(--muted); background: none; border: 0; padding: 8px 12px; border-radius: var(--r); cursor: pointer; text-decoration: none; }
+.tab:hover { color: var(--ink); background: var(--sunk); }
+.tab[aria-current="page"] { color: var(--ink); background: var(--sunk); box-shadow: inset 0 -2px 0 var(--accent); }
+.tab:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+main { padding-block: 28px 80px; }
+.seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px; background: var(--sunk); border-radius: var(--r); }
+.seg button { font: 500 13.5px var(--font-body); border: 0; background: transparent; color: var(--muted); padding: 6px 12px; border-radius: 4px; cursor: pointer; }
+.seg button:hover { color: var(--ink); }
+.seg button[aria-pressed="true"] { background: var(--panel); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,0.12); }
+.clock .seg { background: rgba(255,255,255,0.08); }
+.clock .seg button { color: var(--term-dim); font: 500 12px var(--font-mono); padding: 4px 9px; }
+.clock .seg button[aria-pressed="true"] { background: rgba(255,255,255,0.18); color: var(--term-fg); box-shadow: none; }
+.labform select { font: 500 14px var(--font-body); padding: 7px 9px; border: 1px solid var(--line); border-radius: var(--r); background: var(--bg); color: var(--ink); min-width: 0; max-width: 100%; }
+.os-block { display: flex; flex-direction: column; gap: 10px; border-left: 3px solid var(--line); padding-left: 14px; }
+.os-block > .eyebrow { color: var(--accent); }
+.os-block[hidden], .lock-note[hidden] { display: none !important; }
+.detect-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.detect-grid textarea { width: 100%; min-height: 120px; font: 12.5px/1.5 var(--font-mono); padding: 8px; border: 1px solid var(--line); border-radius: var(--r); background: var(--bg); color: var(--ink); resize: vertical; }
+.labform h4 { grid-column: 1 / -1; margin-top: 4px; }
+.labform .full { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 10px; }
+.det-msg { font-size: 13px; }
+.det-msg.ok { color: var(--ok); }
+.det-msg.bad { color: var(--accent); }
+@media (max-width: 600px) { .detect-grid { grid-template-columns: minmax(0, 1fr); } }
+.lock-note { font-size: 13px; color: var(--muted); }
+.view[hidden] { display: none !important; }
+
+/* buttons */
+.btn { font: 500 13.5px var(--font-body); border: 1px solid var(--line); background: var(--panel); color: var(--ink); padding: 7px 12px; border-radius: var(--r); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.btn { text-decoration: none; }
+.step .btn { align-self: flex-start; }
+.btn:hover { border-color: var(--muted); }
+.btn.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.btn.primary:hover { filter: brightness(1.08); }
+.btn.ghost { background: transparent; }
+.btn.small { padding: 4px 9px; font-size: 12.5px; }
+.btn[aria-pressed="true"] { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); }
+
+/* chips */
+.chip { font: 600 11px/1 var(--font-mono); letter-spacing: 0.04em; padding: 4px 7px; border-radius: 4px; white-space: nowrap; }
+.chip.n1 { background: var(--n1-soft); color: var(--n1); }
+.chip.n2 { background: var(--n2-soft); color: var(--n2); }
+.chip.obj { background: var(--sunk); color: var(--muted); }
+.chip.pts { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+.chip.done { background: var(--ok-soft); color: var(--ok); }
+
+/* terminal blocks */
+.term { background: var(--term-bg); color: var(--term-fg); border-radius: var(--r); font: 13px/1.6 var(--font-mono); position: relative; min-width: 0; }
+.term pre { margin: 0; padding: 14px 16px; overflow-x: auto; white-space: pre; }
+.term .cm { color: var(--term-dim); }
+.term .copy { position: absolute; top: 8px; right: 8px; font: 500 11.5px var(--font-mono); background: rgba(255,255,255,0.08); color: var(--term-fg); border: 1px solid rgba(255,255,255,0.14); border-radius: 4px; padding: 3px 8px; cursor: pointer; }
+.term .copy:hover { background: rgba(255,255,255,0.16); }
+.term .p { color: var(--term-prompt); }
+.term .ok { color: var(--term-ok); font-weight: 600; }
+.term .bad { color: var(--term-bad); font-weight: 600; }
+
+/* start view */
+.hero { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 36px; align-items: center; padding-block: 12px 36px; }
+.hero p.lede { font-size: 17px; color: var(--muted); max-width: 54ch; margin-top: 14px; }
+.hero .row { margin-top: 22px; }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); }
+.fact { padding: 16px 18px; border-left: 1px solid var(--line); }
+.fact:first-child { border-left: 0; }
+.fact b { display: block; font: 700 22px/1.15 var(--font-display); font-variant-numeric: tabular-nums; }
+.fact span { font-size: 13px; color: var(--muted); }
+.section { margin-top: 40px; }
+.section > h2 { margin-bottom: 6px; }
+.section > p.muted { max-width: 70ch; margin-bottom: 18px; }
+.steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.step { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 18px; display: flex; flex-direction: column; gap: 8px; }
+.step .num { font: 600 12px var(--font-mono); color: var(--accent); text-transform: uppercase; letter-spacing: 0.08em; }
+.step p { color: var(--muted); font-size: 14px; flex: 1; }
+.board { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+.tile { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 12px 14px; text-decoration: none; color: var(--ink); display: flex; flex-direction: column; gap: 6px; cursor: pointer; text-align: left; font: inherit; }
+.tile:hover { border-color: var(--muted); }
+.tile .t { font-weight: 600; font-size: 14px; }
+.meter { height: 5px; background: var(--sunk); border-radius: 3px; overflow: hidden; }
+.meter i { display: block; height: 100%; background: var(--ok); border-radius: 3px; }
+.tile .s { font: 500 12px var(--font-mono); color: var(--muted); font-variant-numeric: tabular-nums; }
+.objtable { width: 100%; border-collapse: collapse; font-size: 14px; }
+.objtable th, .objtable td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.objtable th { font: 600 11px var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.scroll-x { overflow-x: auto; }
+.note { border: 1px solid var(--line); background: var(--panel); border-radius: var(--r); padding: 14px 16px; font-size: 14px; color: var(--muted); max-width: 80ch; }
+
+/* two-column study layout */
+.split { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 32px; align-items: start; }
+.rail { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 76px); display: flex; flex-direction: column; gap: 2px; max-height: calc(100vh - 100px); overflow-y: auto; }
+.rail button { text-align: left; font: 500 14px var(--font-body); background: none; border: 0; color: var(--muted); padding: 7px 10px; border-radius: var(--r); cursor: pointer; display: flex; gap: 8px; align-items: baseline; }
+.rail button:hover { background: var(--sunk); color: var(--ink); }
+.rail button[aria-current="true"] { background: var(--panel); color: var(--ink); box-shadow: inset 2px 0 0 var(--accent); }
+.rail button .k { font: 500 11px var(--font-mono); color: var(--muted); min-width: 22px; }
+.rail button .tick { margin-left: auto; color: var(--ok); font-size: 12px; }
+.reading { max-width: 860px; display: flex; flex-direction: column; gap: 22px; min-width: 0; }
+.reading > p, .prose p { max-width: 68ch; }
+.prose { display: flex; flex-direction: column; gap: 12px; }
+.flags { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.flags td, .flags th { padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; text-align: left; }
+.flags th { font: 600 11px var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.flags td:nth-child(1) { font: 600 13px var(--font-mono); white-space: nowrap; }
+.flags td:nth-child(2) code { white-space: nowrap; background: transparent; padding: 0; color: var(--accent); font-weight: 500; }
+.flags tr:hover td { background: var(--panel); }
+
+/* task cards */
+.task { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); }
+.task.is-done { border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); }
+.task-head { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 12px; align-items: start; padding: 16px 18px 0; }
+.task-no { font: 700 20px/1 var(--font-display); color: var(--muted); font-variant-numeric: tabular-nums; padding-top: 3px; }
+.task-title { font-weight: 600; font-size: 15.5px; }
+.task-meta { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.task-body { padding: 10px 18px 16px 74px; display: flex; flex-direction: column; gap: 12px; }
+.task-body ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.task-text p + p { margin-top: 8px; }
+.task-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.hint { border-left: 3px solid var(--n2); background: var(--n2-soft); padding: 9px 12px; border-radius: 0 var(--r) var(--r) 0; font-size: 14px; }
+.hint b { font: 600 11px var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--n2); margin-right: 6px; }
+.checknote { font-size: 13px; color: var(--muted); }
+.checknote summary { cursor: pointer; font-weight: 500; }
+.checknote .term { margin-top: 8px; }
+
+/* exams */
+.exam-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 10px; }
+.exam-pick button { text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 12px 14px; cursor: pointer; font: inherit; color: var(--ink); display: flex; flex-direction: column; gap: 5px; }
+.exam-pick button:hover { border-color: var(--muted); }
+.exam-pick button[aria-current="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.exam-pick .no { font: 600 11px var(--font-mono); color: var(--accent); letter-spacing: 0.08em; text-transform: uppercase; }
+.exam-pick .nm { font-weight: 600; font-size: 14px; line-height: 1.3; }
+.exam-pick .sc { font: 500 12px var(--font-mono); color: var(--muted); }
+.exam-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 24px; align-items: start; margin-top: 26px; padding-bottom: 20px; border-bottom: 1px solid var(--line); }
+.exam-head p { color: var(--muted); max-width: 70ch; margin-top: 8px; }
+.clock { background: var(--term-bg); color: var(--term-fg); border-radius: var(--r); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; min-width: 230px; }
+.clock .time { font: 600 32px/1 var(--font-mono); font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
+.clock .time.low { color: var(--term-bad); }
+.clock .lbl { font: 500 10.5px var(--font-mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--term-dim); }
+.clock .row { gap: 6px; }
+.clock button { font: 500 12px var(--font-mono); background: rgba(255,255,255,0.08); color: var(--term-fg); border: 1px solid rgba(255,255,255,0.16); border-radius: 4px; padding: 4px 9px; cursor: pointer; }
+.clock button:hover { background: rgba(255,255,255,0.16); }
+.exam-tools { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-block: 20px; }
+.tool { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+.tool p { font-size: 13.5px; color: var(--muted); flex: 1; }
+.scorebar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 14px; }
+.scorebar .big { font: 700 22px var(--font-display); font-variant-numeric: tabular-nums; }
+.scorebar input { width: 84px; font: 500 14px var(--font-mono); padding: 5px 8px; border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); color: var(--ink); }
+.panel { margin-bottom: 20px; display: flex; flex-direction: column; gap: 10px; }
+.panel h3 { font-size: 16px; }
+.panel ol { margin: 0; padding-left: 20px; font-size: 14px; color: var(--muted); display: flex; flex-direction: column; gap: 3px; }
+.nodegroup { display: flex; flex-direction: column; gap: 12px; margin-top: 18px; }
+.nodegroup > .eyebrow { margin-top: 10px; }
+
+/* commands view */
+.cmd-tools { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-block: 16px 18px; }
+.cmd-tools input[type="search"] { flex: 1 1 260px; min-width: 0; font: 15px var(--font-body); padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); color: var(--ink); }
+.cmd-tools select { font: 14px var(--font-body); padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); color: var(--ink); max-width: 100%; }
+.cmd-group { margin-bottom: 26px; }
+.cmd-group h3 { font: 600 16px var(--font-mono); margin-bottom: 6px; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.cmd-group h3 span { font: 400 12px var(--font-body); color: var(--muted); }
+
+/* setup */
+.labform { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 16px; }
+.labform label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); }
+.labform input { font: 500 14px var(--font-mono); padding: 7px 9px; border: 1px solid var(--line); border-radius: var(--r); background: var(--bg); color: var(--ink); min-width: 0; }
+.setup-step { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 14px; padding-block: 22px; border-top: 1px solid var(--line); }
+.setup-step .n { font: 800 26px/1 var(--font-display); color: var(--accent); }
+.setup-step .body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.setup-step ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.specs { border-collapse: collapse; font-size: 14px; }
+.specs td, .specs th { border: 1px solid var(--line); padding: 7px 10px; text-align: left; }
+.specs th { background: var(--sunk); font-weight: 600; }
+.toast { position: fixed; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 8px 14px; border-radius: var(--r); font-size: 13.5px; z-index: 50; }
+
+@media (max-width: 900px) {
+  .hero { grid-template-columns: minmax(0, 1fr); }
+  .split { grid-template-columns: minmax(0, 1fr); }
+  .rail { position: static; flex-direction: row; overflow-x: auto; max-height: none; padding-bottom: 6px; }
+  .rail button { white-space: nowrap; }
+  .steps, .exam-tools { grid-template-columns: minmax(0, 1fr); }
+  .labform { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .exam-head { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 600px) {
+  .facts { grid-template-columns: minmax(0, 1fr); }
+  .fact { border-left: 0; }
+  .fact + .fact { border-top: 1px solid var(--line); }
+  .task-head { grid-template-columns: 32px minmax(0, 1fr); }
+  .task-head .task-pts { grid-column: 2; }
+  .task-body { padding-left: 18px; }
+  .tabs { margin-left: 0; }
+  .setup-step { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tile, .btn, .exam-pick button { transition: border-color .15s, background .15s; }
+}
+
+/* ---- lab mode switch + browser lab ---- */
+.modeswitch { display: flex; flex-direction: column; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 14px 16px; margin-top: 22px; }
+.modeswitch .opts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.modeswitch button { text-align: left; font: 14px var(--font-body); background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r); padding: 12px 14px; cursor: pointer; display: flex; flex-direction: column; gap: 4px; }
+.modeswitch button b { font: 700 16px var(--font-display); }
+.modeswitch button span { color: var(--muted); font-size: 13px; }
+.modeswitch button[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: var(--accent-soft); }
+.tool.featured { border-color: var(--accent); }
+.badge { font: 600 10.5px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+#v-lab { margin-top: 18px; }
+.lab { display: grid; grid-template-columns: minmax(280px, 360px) minmax(0, 1fr); gap: 14px; height: calc(100vh - 110px); min-height: 520px; }
+.lab-side { overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding-right: 4px; }
+.lab-head { display: flex; flex-direction: column; gap: 10px; }
+.lab-head h2 { font-size: 22px; }
+.lab-clock { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.lab-time { font: 600 20px var(--font-mono); font-variant-numeric: tabular-nums; }
+.lab-time.late { color: var(--accent); }
+.btn.sm { padding: 4px 10px; font-size: 12.5px; }
+.seg.sm button { padding: 4px 9px; font-size: 12.5px; }
+.lab-score { border-radius: var(--r); padding: 10px 12px; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.lab-score b { font: 700 22px var(--font-display); }
+.lab-score.ok { background: var(--ok-soft); color: var(--ok); }
+.lab-score.bad { background: var(--n2-soft); color: var(--n2); }
+.lab-env { font-size: 13.5px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 10px 12px; }
+.lab-env summary { cursor: pointer; font-weight: 600; }
+.lab-env ul { margin: 8px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; color: var(--muted); }
+.lab-tasks { display: flex; flex-direction: column; gap: 6px; }
+.lab-task { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); }
+.lab-task summary { cursor: pointer; display: flex; gap: 8px; align-items: center; padding: 8px 10px; font-size: 13.5px; list-style: none; }
+.lab-task summary::-webkit-details-marker { display: none; }
+.lab-tt { flex: 1; min-width: 0; }
+.lab-task .pts { font: 500 11.5px var(--font-mono); color: var(--muted); }
+.lab-tbody { padding: 0 12px 12px; font-size: 13.5px; display: flex; flex-direction: column; gap: 8px; }
+.lab-tbody ul { padding-left: 18px; }
+.lab-sol { display: flex; flex-direction: column; gap: 8px; }
+.lab-code { position: relative; background: var(--term-bg); color: var(--term-fg); border-radius: var(--r); padding: 34px 10px 10px; }
+.lab-code pre { font: 12.5px/1.5 var(--font-mono); white-space: pre-wrap; word-break: break-word; margin: 0; }
+.lab-code .copy { position: absolute; top: 6px; font: 500 11px var(--font-mono); background: rgba(255,255,255,0.08); color: var(--term-fg); border: 1px solid rgba(255,255,255,0.14); border-radius: 4px; padding: 2px 7px; cursor: pointer; }
+.lab-code .copy:first-child { right: 6px; } .lab-code .copy + .copy { right: 62px; }
+.linkish { background: none; border: 0; color: var(--accent); font: 500 13px var(--font-body); cursor: pointer; padding: 0; align-self: flex-start; }
+.tag { font: 600 10.5px var(--font-mono); padding: 2px 6px; border-radius: 4px; }
+.tag.node1 { background: var(--n1-soft); color: var(--n1); } .tag.node2 { background: var(--n2-soft); color: var(--n2); }
+.res { font: 600 10.5px var(--font-mono); padding: 2px 6px; border-radius: 4px; }
+.res.ok { background: var(--ok-soft); color: var(--ok); } .res.bad { background: var(--accent-soft); color: var(--accent); }
+.lab-main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--term-bg); border-radius: var(--r); overflow: hidden; }
+.lab-bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 8px; background: rgba(255,255,255,0.04); border-bottom: 1px solid rgba(255,255,255,0.08); flex-wrap: wrap; }
+.lab-tabs, .lab-acts { display: flex; gap: 4px; }
+.lab-bar button { font: 500 12.5px var(--font-mono); color: var(--term-dim); background: transparent; border: 1px solid transparent; border-radius: 4px; padding: 4px 10px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.lab-bar button:hover { color: var(--term-fg); background: rgba(255,255,255,0.06); }
+.lab-tabs button[aria-selected="true"] { color: var(--term-fg); background: rgba(255,255,255,0.12); }
+.lab-acts button { border-color: rgba(255,255,255,0.14); }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--term-dim); display: inline-block; }
+.dot.on { background: var(--term-ok); } .dot.boot { background: var(--term-prompt); } .dot.off { background: #555; }
+.lab-screens { flex: 1; min-height: 0; position: relative; }
+.lab-screen { position: absolute; inset: 0; }
+.lab-screen[hidden] { display: none; }
+.lab-busy { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 12px; background: rgba(10,12,15,0.85); color: var(--term-fg); font: 14px var(--font-mono); z-index: 5; }
+.lab-busy[hidden] { display: none; }
+.spin { width: 16px; height: 16px; border: 2px solid rgba(255,255,255,0.2); border-top-color: var(--term-prompt); border-radius: 50%; animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.lab-modal { position: fixed; inset: 0; background: rgba(0,0,0,0.5); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 16px; }
+.lab-modal[hidden] { display: none; }
+.lab-dialog { background: var(--panel); color: var(--ink); border-radius: 8px; padding: 20px; max-width: 460px; width: 100%; display: flex; flex-direction: column; gap: 12px; max-height: 90vh; }
+.lab-dialog.wide { max-width: 680px; }
+.lab-dialog .scroll-y { overflow-y: auto; }
+.lab-res { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.lab-res td { padding: 5px 6px; border-top: 1px solid var(--line); }
+.lab-res .num { text-align: right; font-family: var(--font-mono); }
+.vt { position: relative; height: 100%; color: var(--term-fg); font: 13.5px/1.45 var(--font-mono); }
+.vt-scroll { position: absolute; inset: 0; overflow-y: auto; padding: 10px 12px; cursor: text; }
+.vt-pre { margin: 0; white-space: pre-wrap; word-break: break-all; font: inherit; line-height: 1.45; }
+.vt-cur { background: var(--term-fg); color: var(--term-bg); }
+.vt:not(:focus-within) .vt-cur { background: transparent; color: inherit; outline: 1px solid var(--term-dim); }
+.vt-input { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; resize: none; }
+.a-b { font-weight: 700; } .a-r { color: #ff7b7b; } .a-g { color: #6fd39b; } .a-y { color: #f2d266; } .a-m { color: #e19df5; } .a-c { color: #6fd0e3; } .a-w { color: #fff; } .a-k { color: #8792a1; }
+.a-bl { color: #86aefc; } .a-rev { background: var(--term-fg); color: var(--term-bg); } .a-bgr { background: #ff7b7b; color: #111; } .a-bgg { background: #6fd39b; color: #111; }
+.vt-overlay { position: absolute; inset: 0; background: var(--term-bg); display: flex; flex-direction: column; z-index: 3; }
+.vt-overlay[hidden] { display: none; }
+.ed-head { display: flex; justify-content: space-between; gap: 10px; background: var(--term-fg); color: var(--term-bg); padding: 2px 10px; font: 12.5px var(--font-mono); }
+.ed-ta { flex: 1; min-height: 0; resize: none; border: 0; outline: 0; background: transparent; color: var(--term-fg); font: 13.5px/1.45 var(--font-mono); padding: 8px 12px; tab-size: 8; caret-color: var(--term-prompt); }
+.ed-ta:not(.ins) { caret-shape: block; }
+.ed-status { min-height: 22px; padding: 2px 12px; font: 12.5px var(--font-mono); color: var(--term-fg); display: flex; gap: 4px; align-items: center; border-top: 1px solid rgba(255,255,255,0.1); }
+.ed-status.err { color: var(--term-bad); }
+.ed-in { flex: 1; background: transparent; border: 0; outline: 0; color: var(--term-fg); font: inherit; }
+.ed-help { padding: 2px 12px 6px; font: 12px var(--font-mono); color: var(--term-dim); }
+.ed-help b { color: var(--term-fg); background: rgba(255,255,255,0.12); padding: 0 3px; margin-left: 8px; }
+@media (max-width: 860px) {
+  .lab { grid-template-columns: minmax(0, 1fr); height: auto; }
+  .lab-side { max-height: 40vh; }
+  .lab-main { height: 70vh; }
+  .modeswitch .opts { grid-template-columns: minmax(0, 1fr); }
+}
+</style>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="#start" data-go="start">
+      <span class="brand-mark">#_</span>
+      <span><b>RHCSA Proving Ground</b><small>EX200 practice labs · RHEL 10</small></span>
+    </a>
+    <nav class="tabs" aria-label="Sections">
+      <a class="tab" href="#start" data-go="start">Start</a>
+      <a class="tab" href="#setup" data-go="setup">Lab setup</a>
+      <a class="tab" href="#path" data-go="path">Zero to hero</a>
+      <a class="tab" href="#commands" data-go="commands">Command flags</a>
+      <a class="tab" href="#exams" data-go="exams">Mock exams</a>
+      <a class="tab" href="#lab" data-go="lab">Browser lab</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <!-- START -->
+  <section class="view" id="v-start">
+    <div class="hero">
+      <div>
+        <div class="eyebrow">Performance-based practice for EX200</div>
+        <h1 style="margin-top:10px">Build the lab. Break it. Grade it like the real exam.</h1>
+        <p class="lede">Six hands-on mock exams for EX200, each with a prep script and a grader that checks your work after a reboot. Run them on two RHEL 10 virtual machines of your own, or open the browser lab: two simulated RHEL nodes in this tab, with nothing to download or install. There is no multiple choice.</p>
+        <div class="row">
+          <a class="btn primary" href="#lab" data-go="lab">Open the browser lab</a>
+          <a class="btn" href="#setup" data-go="setup">Set up your own VMs</a>
+          <a class="btn" href="#path" data-go="path">Start at zero</a>
+          <a class="btn" href="#exams" data-go="exams">Go to the mock exams</a>
+        </div>
+      </div>
+      <div class="term" aria-label="Example grading script output">
+<pre><span class="p">[root@node1 ~]#</span> bash grade-exam1.sh
+  <span class="ok">PASS</span>  T01   15 pts  Configure node1 networking
+  <span class="ok">PASS</span>  T02   10 pts  Configure repositories on node1
+  <span class="bad">FAIL</span>  T03   20 pts  Fix the web server on port 82
+  <span class="ok">PASS</span>  T04   15 pts  Users and groups
+  <span class="ok">PASS</span>  T09   20 pts  Automount a remote home directory
+  <span class="ok">PASS</span>  T17   15 pts  Reset the root password on node2
+  <span class="ok">PASS</span>  T19   15 pts  Resize a logical volume
+  ...
+  Points earned : 245 of 290 graded (290 in exam)
+  Scaled score  : 253 / 300   (pass mark 210)
+  Result        : <span class="ok">PASS</span></pre>
+      </div>
+    </div>
+
+    <div class="modeswitch" id="modeswitch-start"></div>
+
+    <div class="facts" role="list">
+      <div class="fact" role="listitem"><b>3 hours</b><span>per mock exam, the same as the real exam</span></div>
+      <div class="fact" role="listitem"><b>210 / 300</b><span>the passing score Red Hat has used for EX200</span></div>
+      <div class="fact" role="listitem"><b>Persistent</b><span>configurations must survive a reboot without intervention</span></div>
+    </div>
+
+    <div class="section">
+      <h2>How to use this</h2>
+      <p class="muted">Work in this order. The modules teach each objective with drills; the mock exams then mix everything together, as the real exam does.</p>
+      <div class="steps">
+        <div class="step"><span class="num">Step 1</span><h3>Pick a lab</h3><p>The browser lab works anywhere, including a work laptop that can't run VMs. For the most realistic practice, build two RHEL VMs with a static network and a local package repository; expect about an hour, once.</p><div class="row"><a class="btn" href="#lab" data-go="lab">Browser lab</a><a class="btn" href="#setup" data-go="setup">VM setup</a></div></div>
+        <div class="step"><span class="num">Step 2</span><h3>Climb the path</h3><p>Fourteen modules, from essential tools to SELinux. Each lists the flags you need and has drills with hints and full solutions that you can show or hide. Mark drills done as you go.</p><a class="btn" href="#path" data-go="path">Zero to hero</a></div>
+        <div class="step"><span class="num">Step 3</span><h3>Sit the mock exams</h3><p>In the browser lab, press Start in browser and the exam is staged for you. On VMs, revert to your snapshot and run the prep script. Work untimed with solutions available, or timed against a 3-hour clock with solutions locked. Then reboot and run the grading script.</p><a class="btn" href="#exams" data-go="exams">Mock exams</a></div>
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>Your progress</h2>
+      <p class="muted">Saved in this browser only. Each person who opens the page keeps their own progress.</p>
+      <div class="eyebrow" style="margin-bottom:8px">Modules</div>
+      <div class="board" id="progress-mods"></div>
+      <div class="eyebrow" style="margin:18px 0 8px">Mock exams · best recorded score</div>
+      <div class="board" id="progress-exams"></div>
+    </div>
+
+    <div class="section">
+      <h2>Objectives covered</h2>
+      <p class="muted">The ten objective groups below are copied from Red Hat's EX200 page, which says the exam is based on RHEL 10. The current list has a Manage software group that includes Flatpak and has no container objectives. Red Hat revises the list between releases, so check it again before you book.</p>
+      <div class="scroll-x"><table class="objtable" id="objtable"></table></div>
+    </div>
+
+    <div class="section note">This is an independent study project. It is not affiliated with or endorsed by Red Hat. The tasks are original practice written from the published objectives, not recalled exam content.</div>
+  </section>
+
+  <!-- SETUP -->
+  <section class="view" id="v-setup" hidden>
+    <div class="eyebrow">Lab setup</div>
+    <h1 style="margin-top:8px; font-size:clamp(28px,4vw,40px)">Two RHEL VMs on your computer</h1>
+    <p class="muted" style="max-width:70ch; margin-top:10px">Choose the operating system of the computer you will run the VMs on. The steps below change to match it. You do not need to plan any networking up front: in step 6 you run one command on each VM, paste the output here, and the page fills in your addresses and disk names.</p>
+    <div class="seg" id="os-pick" role="group" aria-label="Your operating system" style="margin-top:18px"></div>
+    <div id="setup-body" style="margin-top:12px"></div>
+  </section>
+
+  <!-- PATH -->
+  <section class="view" id="v-path" hidden>
+    <div class="split">
+      <nav class="rail" id="mod-rail" aria-label="Modules"></nav>
+      <article class="reading" id="mod-body"></article>
+    </div>
+  </section>
+
+  <!-- COMMANDS -->
+  <section class="view" id="v-commands" hidden>
+    <div class="eyebrow">Command flags</div>
+    <h1 style="margin-top:8px; font-size:clamp(28px,4vw,40px)">Every flag used on this site</h1>
+    <p class="muted" style="max-width:70ch; margin-top:10px">Collected from all fourteen modules and grouped by command. On exam day the same information is in <code>man</code>, <code>info</code> and <code>--help</code>; this page is for building recall before then.</p>
+    <div class="cmd-tools">
+      <input type="search" id="cmd-q" placeholder="Search commands, flags or meanings, e.g. extent, SGID, nmcli">
+      <select id="cmd-mod" aria-label="Filter by module"></select>
+      <span class="muted" id="cmd-count" style="font-size:13px"></span>
+    </div>
+    <div id="cmd-list"></div>
+  </section>
+
+  <!-- EXAMS -->
+  <section class="view" id="v-exams" hidden>
+    <div class="eyebrow">Mock exams</div>
+    <h1 style="margin-top:8px; font-size:clamp(28px,4vw,40px)">Six mock exams</h1>
+    <p class="muted" style="max-width:72ch; margin-top:10px">Each exam is staged by a prep script and scored out of 300 by a grading script. As in the real exam, there are no hints. Sit an exam untimed, with solutions available, or timed, with a 3-hour clock and solutions locked until you finish.</p>
+    <div class="modeswitch" id="modeswitch-exams"></div>
+    <div class="exam-pick" id="exam-pick" style="margin-top:18px"></div>
+    <div id="exam-body"></div>
+  </section>
+  <!-- BROWSER LAB -->
+  <section class="view" id="v-lab" hidden>
+    <div id="lab-root"></div>
+    <noscript>The browser lab needs JavaScript.</noscript>
+  </section>
+</main>
+<div class="toast" id="toast" hidden></div>

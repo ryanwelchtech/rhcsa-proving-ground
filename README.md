@@ -1,0 +1,45 @@
+# RHCSA Proving Ground
+
+Hands-on practice for the Red Hat Certified System Administrator exam (EX200, RHEL 10). Six graded mock exams, a fourteen-module learning path and a command-flag reference, in one static page.
+
+You can run the labs in either of two ways:
+
+- **In the browser.** Two simulated RHEL 10 nodes run inside the page, so there is nothing to download or install. Each exam is staged for you, and **Reboot and grade** reboots both nodes and checks your work. This mode works on a locked-down work laptop.
+- **On your own VMs.** Build two RHEL 10 VMs from the Lab setup guide. Each exam has a prep script that stages it and a grading script that scores it out of 300 after a reboot.
+
+![Browser lab demo](docs/demo.gif)
+
+## The browser lab
+
+The browser lab is a RHEL 10 simulator written in plain JavaScript. It has no server side and makes no network calls.
+
+| Area | What it covers |
+|---|---|
+| Shell | A bash-compatible interpreter: pipes, redirection, here-docs, variables, functions, loops, `[[ ]]`, arithmetic, globbing, history and tab completion |
+| Files | A POSIX file system with modes, ACLs, SELinux contexts, links, `find`, `grep`, `sed`, `awk`, `tar` and more |
+| Users | `useradd`, `usermod`, `chage`, `passwd`, `sudo`, `su`, password hashing and `/etc/login.defs` |
+| Services | systemd units, targets, timers, `journalctl`, cron and at, tuned, chrony |
+| Storage | Partitions, LVM (PV, VG and LV, including resize), XFS and ext4, swap, fstab, autofs and NFS |
+| Network | NetworkManager keyfiles and `nmcli`, firewalld, SSH with keys and host keys, httpd, a `dnf` repository and Flatpak |
+| Boot | A GRUB menu with entry editing, `rd.break`, emergency mode, SELinux relabel and `grubby` |
+
+Grading reuses the same check script as the VM grader. The lab saves its state in the browser (IndexedDB), so you can close the tab and continue later.
+
+## Develop
+
+```bash
+npm run build   # concatenates src/ into index.html
+npm test        # stages, solves and grades all six exams in the simulator
+```
+
+`src/*.html` holds the page, the modules, the exams and the script templates. `src/sim/*.js` holds the simulator; `90-ui.js` is the terminal, the vi and nano editors and the lab controller.
+
+The test harness boots both nodes, runs each exam's prep, checks that every task fails before any work, applies the reference solutions, reboots and checks that every task passes.
+
+## Deploy
+
+The site is static. Vercel serves `index.html` from the repository root, and a push to `main` deploys it.
+
+## Disclaimer
+
+This is an independent study project. It is not affiliated with or endorsed by Red Hat. The tasks are original practice written from the published objectives, not recalled exam content.
