@@ -71,6 +71,13 @@
     return out;
   }
   var MODS = parse($("#dsl-modules").textContent);
+  // Feed the Command flags tables to the browser lab's man pages.
+  (function feedMan() {
+    var FM = {};
+    MODS.forEach(function (m) { m.cmds.forEach(function (c) { var w = c.cmd.trim().split(/\s+/); var k = w[0]; var f = w.slice(1).concat(c.flag ? [c.flag] : []).join(" ").trim(); FM[k] = FM[k] || []; if (!FM[k].some(function (x) { return x[0] === f; })) FM[k].push([f || k, c.meaning]); }); });
+    var set = function () { if (typeof RHSim !== "undefined" && RHSim.SIMHOOKS) { RHSim.SIMHOOKS.manFlags = function (n) { return FM[n] || []; }; return true; } return false; };
+    if (!set()) window.addEventListener("load", set);
+  })();
   var EXAMS = parse($("#dsl-exams-1").textContent + "\n" + $("#dsl-exams-2").textContent);
   EXAMS.forEach(function (ex) { ex.total = ex.items.reduce(function (a, t) { return a + t.pts; }, 0); });
 

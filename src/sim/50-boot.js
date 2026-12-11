@@ -891,6 +891,11 @@ cmd('bash sh', async (c) => {
   return runScriptText(c.sh, text, c.prog, [], c.io);
 });
 cmd('vi vim view nano vimdiff', async (c) => {
+  const plus = c.args.slice(1).find((x) => /^\+/.test(x));
+  const vopt = {};
+  if (plus) { if (plus === '+') vopt.line = '$'; else if (/^\+\d+$/.test(plus)) vopt.line = +plus.slice(1); else if (/^\+\//.test(plus)) vopt.search = plus.slice(2); }
+  if (c.args.includes('-R')) vopt.readonly = true;
+  if (c.args.includes('--version')) { c.out('VIM - Vi IMproved 9.1 (2024 Jan 02, compiled Jan 01 2025 00:00:00)\nIncluded patches: 1-1066\nModified by <bugzilla@redhat.com>\n'); return 0; }
   const files = c.args.slice(1).filter((x) => !x.startsWith('-') && !x.startsWith('+'));
   if (!c.term || !c.term.edit) return c.fail(`${c.prog}: editors need the browser lab terminal`);
   const f = files[0];
@@ -899,8 +904,14 @@ cmd('vi vim view nano vimdiff', async (c) => {
   let exists = false;
   const r0 = tryResolve(c.P, f, true);
   if (r0) { if (r0.n.t === 'd') { c.err(`"${f}" is a directory\n`); return 1; } try { cur = readFile(c.P, f); exists = true; } catch (e) { return c.fail(`"${f}" [Permission Denied]`); } }
-  const ro = c.prog === 'view' || (r0 && !canAccess(c.P, r0.n, 2, r0.real));
-  const res = await c.term.edit(f, cur, c.prog === 'nano' ? 'nano' : 'vi', { readonly: ro, isNew: !exists, save: (text) => { try { writeFile(c.P, f, text); return null; } catch (e) { return errmsg(e); } } });
+  const ro = c.prog === 'view' || vopt.readonly || (r0 && !canAccess(c.P, r0.n, 2, r0.real));
+  const res = await c.term.edit(f, cur, c.prog === 'nano' ? 'nano' : 'vi', Object.assign(vopt, {
+    readonly: ro, isNew: !exists, cwd: c.P.cwd,
+    save: (text) => { try { writeFile(c.P, f, text); return null; } catch (e) { return errmsg(e); } },
+    saveAs: (fn, text, bang) => { const ex = tryResolve(c.P, fn, true); if (ex && ex.n.t === 'd') return { error: `E502: "${fn}" is a directory` }; if (ex && !bang) return { error: 'E13: File exists (add ! to override)' }; try { writeFile(c.P, fn, text); return { isNew: !ex }; } catch (e) { return { error: `"${fn}" E212: Can't open file for writing` }; } },
+    read: (fn) => { try { const r = tryResolve(c.P, fn, true); if (!r || r.n.t !== 'f') return { error: `E484: Can't open file ${fn}` }; return { text: readFile(c.P, fn) }; } catch (e) { return { error: `E484: Can't open file ${fn}` }; } },
+    complete: (w) => { try { const dir = w.includes('/') ? w.slice(0, w.lastIndexOf('/') + 1) : ''; const r = resolve(c.P, dir || '.', true); return Object.keys(r.n.k).filter((n) => n.startsWith(w.slice(dir.length)) && (!n.startsWith('.') || w.slice(dir.length).startsWith('.'))).sort().map((n) => { const ch = childNode(c.P, r, n); return dir + n + (ch && ch.n && ch.n.t === 'd' ? '/' : ''); }); } catch (e) { return []; } },
+  }));
   void res;
   return 0;
 });
@@ -942,11 +953,13 @@ SIMHOOKS.repl = async (sh, term, o) => {
     if (src.trim()) {
       const hist = sh.hist;
       const t = src.trim();
-      if (/^!!$/.test(t) && hist.length) { src = hist[hist.length - 1]; term.write(src + '\n'); }
-      else if (/^!\d+$/.test(t)) { const e = hist[+t.slice(1) - 1]; if (!e) { term.write(`bash: ${t}: event not found\n`); continue; } src = e; term.write(src + '\n'); }
-      else if (/^![A-Za-z][^\s]*$/.test(t)) { const pre = t.slice(1); const e = [...hist].reverse().find((x) => x.startsWith(pre)); if (!e) { term.write(`bash: ${t}: event not found\n`); continue; } src = e; term.write(src + '\n'); }
+      void t;
+      const hx = histExpand(src, hist);
+      if (hx.error) { term.write(hx.error + '\n'); continue; }
+      if (hx.changed) { src = hx.line; term.write(src + '\n'); }
       if (hist[hist.length - 1] !== src) hist.push(src);
       if (hist.length > 1000) hist.shift();
+      if (hx.print) continue;
     }
     try { await shellRun(sh, src, io); }
     catch (e) {
@@ -958,7 +971,157 @@ SIMHOOKS.repl = async (sh, term, o) => {
     if (term.afterCommand) term.afterCommand();
   }
 };
+// Interactive history expansion: !! !n !-n !str !?str? with word designators (!$ !^ !* !:n !:n-m)
+// and modifiers (:h :t :r :e :p :s/a/b/ :gs/a/b/), plus ^old^new quick substitution.
+function histWords(line) {
+  const out = []; let cur = ''; let q = null; let has = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (q) { cur += ch; if (ch === q) q = null; else if (ch === '\\' && q === '"' && i + 1 < line.length) cur += line[++i]; continue; }
+    if (ch === "'" || ch === '"') { q = ch; cur += ch; has = true; continue; }
+    if (ch === '\\' && i + 1 < line.length) { cur += ch + line[++i]; has = true; continue; }
+    if (/\s/.test(ch)) { if (has) { out.push(cur); cur = ''; has = false; } continue; }
+    if (/[|&;<>()]/.test(ch)) { if (has) { out.push(cur); cur = ''; has = false; } let op = ch; while (i + 1 < line.length && /[|&;<>]/.test(line[i + 1]) && op.length < 2) op += line[++i]; out.push(op); continue; }
+    cur += ch; has = true;
+  }
+  if (has) out.push(cur);
+  return out;
+}
+function histExpand(line, hist) {
+  let m;
+  if ((m = /^\^([^^]*)\^([^^]*)\^?(.*)$/.exec(line))) {
+    const prev = hist[hist.length - 1];
+    if (!prev || !m[1] || !prev.includes(m[1])) return { error: `bash: :s^${m[1]}^${m[2]}^: substitution failed` };
+    return { line: prev.replace(m[1], m[2]) + m[3], changed: true };
+  }
+  let out = ''; let changed = false; let print = false; let q = null;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '\\' && i + 1 < line.length) { out += ch + line[++i]; continue; }
+    if (ch === "'" && q !== '"') { q = q === "'" ? null : "'"; out += ch; continue; }
+    if (ch === '"' && q !== "'") { q = q === '"' ? null : '"'; out += ch; continue; }
+    if (ch !== '!' || q === "'") { out += ch; continue; }
+    const nx = line[i + 1];
+    const pv = line[i - 1];
+    if (nx === undefined || /[\s=(]/.test(nx) || (q === '"' && nx === '"') || pv === '$' || pv === '{' || pv === '[') { out += ch; continue; }
+    let j = i + 1; let ev = null;
+    if (nx === '!') { ev = hist.length - 1; j = i + 2; }
+    else if (/\d/.test(nx)) { const d = /^\d+/.exec(line.slice(j))[0]; ev = +d - 1; j += d.length; }
+    else if (nx === '-' && /\d/.test(line[j + 1] || '')) { const d = /^\d+/.exec(line.slice(j + 1))[0]; ev = hist.length - +d; j += 1 + d.length; }
+    else if (nx === '?') { const e2 = line.indexOf('?', j + 1); const str = line.slice(j + 1, e2 < 0 ? undefined : e2); j = e2 < 0 ? line.length : e2 + 1; for (let k = hist.length - 1; k >= 0; k--) if (hist[k].includes(str)) { ev = k; break; } if (ev == null) return { error: `bash: !?${str}: event not found` }; }
+    else if ('$^*:'.includes(nx)) { ev = hist.length - 1; j = i + 1; }
+    else { const m2 = /^[^\s:;&|<>()"'`]+/.exec(line.slice(j)); if (!m2) { out += ch; continue; } const str = m2[0]; j += str.length; for (let k = hist.length - 1; k >= 0; k--) if (hist[k].startsWith(str)) { ev = k; break; } if (ev == null) return { error: `bash: !${str}: event not found` }; }
+    if (ev == null || ev < 0 || ev >= hist.length) return { error: `bash: ${line.slice(i, j) || '!'}: event not found` };
+    let text = hist[ev];
+    let colon = false;
+    if (line[j] === ':' && /[\d^$*-]/.test(line[j + 1] || '')) { j++; colon = true; }
+    const wm = /^(\^|\$|\*|\d+-\d+|\d+-|\d+\*|-\d+|\d+)/.exec(line.slice(j));
+    if (wm && (colon || '^$*'.includes(line[j]))) {
+      const wd = wm[1]; j += wd.length;
+      const words = histWords(text); const last = words.length - 1;
+      const idx = (x) => (x === '^' ? 1 : x === '$' ? last : +x);
+      let sel;
+      if (wd === '*') sel = words.slice(1);
+      else if (/^\d+\*$/.test(wd)) sel = words.slice(+wd.slice(0, -1));
+      else if (/^\d+-$/.test(wd)) sel = words.slice(+wd.slice(0, -1), last);
+      else if (/^-\d+$/.test(wd)) sel = words.slice(0, +wd.slice(1) + 1);
+      else if (/^\d+-\d+$/.test(wd)) { const [a, b] = wd.split('-').map(Number); sel = words.slice(a, b + 1); }
+      else { const k = idx(wd); if (k > last || k < 0) return { error: `bash: ${line.slice(i, j)}: bad word specifier` }; sel = [words[k]]; }
+      text = sel.join(' ');
+    }
+    let mm;
+    while ((mm = /^:([htrep]|g?s([^\w\s])((?:\\.|.)*?)\2((?:\\.|.)*?)(?:\2|$))/.exec(line.slice(j)))) {
+      const mod = mm[1];
+      if (mod === 'h') text = text.includes('/') ? text.replace(/\/[^/]*$/, '') || '/' : text;
+      else if (mod === 't') text = text.replace(/^.*\//, '');
+      else if (mod === 'r') text = text.replace(/\.[^./]*$/, '');
+      else if (mod === 'e') { const e3 = /\.[^./]*$/.exec(text); text = e3 ? e3[0] : ''; }
+      else if (mod === 'p') print = true;
+      else { const from = mm[3], to = mm[4]; if (!from || !text.includes(from)) return { error: `bash: :s${mm[2]}${from}${mm[2]}${to}: substitution failed` }; text = mod[0] === 'g' ? text.split(from).join(to.replace(/&/g, from)) : text.replace(from, () => to.replace(/&/g, from)); }
+      j += mm[0].length;
+    }
+    out += text; changed = true; i = j - 1;
+  }
+  return { line: out, changed, print };
+}
+// Programmable completion like bash-completion on RHEL: subcommands, units, services, packages, users...
+const SYSTEMCTL_VERBS = ['add-requires', 'add-wants', 'cancel', 'cat', 'daemon-reexec', 'daemon-reload', 'default', 'disable', 'edit', 'emergency', 'enable', 'get-default', 'halt', 'help', 'hibernate', 'is-active', 'is-enabled', 'is-failed', 'is-system-running', 'isolate', 'kill', 'list-dependencies', 'list-jobs', 'list-sockets', 'list-timers', 'list-unit-files', 'list-units', 'mask', 'poweroff', 'preset', 'reboot', 'reenable', 'reload', 'reload-or-restart', 'rescue', 'reset-failed', 'restart', 'revert', 'set-default', 'set-property', 'show', 'show-environment', 'start', 'status', 'stop', 'suspend', 'try-restart', 'unmask'];
+const FWCMD_OPTS = ['--add-forward-port=', '--add-interface=', '--add-masquerade', '--add-port=', '--add-rich-rule=', '--add-service=', '--add-source=', '--change-interface=', '--complete-reload', '--delete-zone=', '--get-active-zones', '--get-default-zone', '--get-services', '--get-zones', '--help', '--info-service=', '--info-zone=', '--list-all', '--list-all-zones', '--list-interfaces', '--list-ports', '--list-rich-rules', '--list-services', '--list-sources', '--new-zone=', '--permanent', '--query-port=', '--query-service=', '--reload', '--remove-interface=', '--remove-masquerade', '--remove-port=', '--remove-rich-rule=', '--remove-service=', '--remove-source=', '--runtime-to-permanent', '--set-default-zone=', '--state', '--version', '--zone='];
+const DNF_VERBS = ['autoremove', 'check-update', 'clean', 'config-manager', 'distro-sync', 'downgrade', 'group', 'history', 'info', 'install', 'list', 'makecache', 'mark', 'module', 'provides', 'reinstall', 'remove', 'repoinfo', 'repolist', 'repoquery', 'search', 'swap', 'upgrade'];
+function progComplete(sh, cmd, args, word) {
+  const P = sh.P;
+  const pos = args.filter((a) => !a.startsWith('-'));
+  const prev = args[args.length - 1];
+  const users = () => getPasswd(P).map((u) => u.name);
+  const groups = () => getGroup(P).map((g) => g.name);
+  const units = () => { const out = new Set(); for (const d of ['/usr/lib/systemd/system', '/etc/systemd/system']) { try { for (const n of listDir(P, d).names) if (/\.(service|timer|target|socket|mount|path|automount|swap)$/.test(n) && !n.includes('@.')) out.add(n); } catch (e) { /* none */ } } return [...out]; };
+  switch (cmd) {
+    case 'systemctl': {
+      if (word.startsWith('-')) return ['--all', '--failed', '--force', '--global', '--no-pager', '--now', '--state=', '--type=', '--user', '-l', '--full'];
+      if (!pos.length) return SYSTEMCTL_VERBS;
+      if (/^(set-default|isolate)$/.test(pos[0])) return units().filter((u) => u.endsWith('.target'));
+      if (/^(daemon-reload|get-default|list-|poweroff|reboot|halt|default|rescue|emergency)/.test(pos[0])) return [];
+      return units();
+    }
+    case 'journalctl': if (prev === '-u' || prev === '--unit') return units(); if (prev === '-p' || prev === '--priority') return ['emerg', 'alert', 'crit', 'err', 'warning', 'notice', 'info', 'debug']; if (word.startsWith('-')) return ['--boot', '--follow', '--list-boots', '--no-pager', '--priority=', '--since=', '--unit=', '--until=', '-b', '-e', '-f', '-n', '-p', '-u', '-x']; return null;
+    case 'firewall-cmd': {
+      const m = /^(--(?:add|remove|query|info)-service=)(.*)$/.exec(word); if (m) return Object.keys(FWSVC).sort().map((x) => m[1] + x);
+      const z = /^(--(?:zone|set-default-zone|info-zone|delete-zone)=)(.*)$/.exec(word); if (z) return FWZONES.map((x) => z[1] + x);
+      return FWCMD_OPTS;
+    }
+    case 'dnf': case 'yum': {
+      if (word.startsWith('-')) return ['--assumeyes', '--disablerepo=', '--enablerepo=', '--help', '--nogpgcheck', '--refresh', '-y'];
+      if (!pos.length) return DNF_VERBS;
+      if (/^(install|info|reinstall|provides|search)$/.test(pos[0])) return Object.keys(PKGS);
+      if (/^(remove|erase|upgrade|update|downgrade)$/.test(pos[0])) return Object.keys(P.h.pkgs || {});
+      if (pos[0] === 'group') return pos.length === 1 ? ['info', 'install', 'list', 'remove', 'upgrade'] : [];
+      if (pos[0] === 'config-manager') return ['--add-repo', '--set-disabled', '--set-enabled', 'addrepo', 'setopt'];
+      return [];
+    }
+    case 'rpm': if (args.some((a) => /^-q/.test(a) && !/f/.test(a))) return Object.keys(P.h.pkgs || {}); return null;
+    case 'nmcli': {
+      const objs = ['agent', 'connection', 'device', 'general', 'help', 'monitor', 'networking', 'radio'];
+      if (!pos.length) return word.startsWith('-') ? ['--ask', '--fields', '--pretty', '--show-secrets', '--terse', '-f', '-p', '-t'] : objs;
+      const o = objs.find((x) => x.startsWith(pos[0])) || pos[0];
+      if (o === 'connection') {
+        if (pos.length === 1) return ['add', 'clone', 'delete', 'down', 'edit', 'export', 'import', 'load', 'migrate', 'modify', 'monitor', 'reload', 'show', 'up'];
+        if (pos.length === 2 && /^(up|down|modify|mod|delete|del|show|s|clone|edit)$/.test(pos[1])) { try { return listDir(P, '/etc/NetworkManager/system-connections').names.filter((n) => n.endsWith('.nmconnection')).map((n) => n.replace(/\.nmconnection$/, '')); } catch (e) { return []; } }
+        if (/^(modify|mod|add|a)$/.test(pos[1])) return ['autoconnect', 'con-name', 'connection.autoconnect', 'ifname', 'ipv4.addresses', 'ipv4.dns', 'ipv4.dns-search', 'ipv4.gateway', 'ipv4.method', 'ipv6.addresses', 'ipv6.gateway', 'ipv6.method', 'type', '+ipv4.addresses', '+ipv4.dns', '-ipv4.addresses'];
+        return [];
+      }
+      if (o === 'device') return pos.length === 1 ? ['connect', 'delete', 'disconnect', 'down', 'lldp', 'modify', 'monitor', 'reapply', 'set', 'show', 'status', 'up', 'wifi'] : ['enp0s1', 'lo'];
+      if (o === 'general') return pos.length === 1 ? ['hostname', 'logging', 'permissions', 'reload', 'status'] : [];
+      if (o === 'networking') return pos.length === 1 ? ['connectivity', 'off', 'on'] : [];
+      return [];
+    }
+    case 'semanage': if (!pos.length) return ['boolean', 'dontaudit', 'export', 'fcontext', 'ibendport', 'ibpkey', 'import', 'interface', 'login', 'module', 'node', 'permissive', 'port', 'user']; if (word.startsWith('-')) return ['--add', '--delete', '--list', '--modify', '--type', '-a', '-d', '-l', '-m', '-p', '-t']; if (prev === '-p' || prev === '--proto') return ['tcp', 'udp']; if (prev === '-t' || prev === '--type') return pos[0] === 'port' ? ['http_port_t', 'ssh_port_t', 'http_cache_port_t', 'mysqld_port_t'] : ['httpd_sys_content_t', 'httpd_sys_rw_content_t', 'public_content_t', 'samba_share_t', 'nfs_t', 'user_home_dir_t', 'var_log_t']; return null;
+    case 'setsebool': case 'getsebool': if (word.startsWith('-')) return cmd === 'getsebool' ? ['-a'] : ['-P']; return pos.length && cmd === 'setsebool' ? ['on', 'off', '1', '0'] : Object.keys(SELPOL.bools).sort();
+    case 'setenforce': return ['0', '1', 'Enforcing', 'Permissive'];
+    case 'tuned-adm': if (!pos.length) return ['active', 'auto_profile', 'list', 'off', 'profile', 'profile_info', 'profile_mode', 'recommend', 'verify']; if (/^(profile|profile_info)$/.test(pos[0])) return Object.keys(TUNED_PROFILES); return [];
+    case 'timedatectl': if (!pos.length) return ['list-timezones', 'set-local-rtc', 'set-ntp', 'set-time', 'set-timezone', 'show', 'status', 'timesync-status']; if (pos[0] === 'set-timezone') return Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : []; if (pos[0] === 'set-ntp' || pos[0] === 'set-local-rtc') return ['false', 'true']; return [];
+    case 'hostnamectl': if (!pos.length) return ['chassis', 'deployment', 'hostname', 'icon-name', 'location', 'set-hostname', 'status']; return [];
+    case 'usermod': case 'useradd': case 'chage': case 'passwd': case 'userdel': case 'id': case 'groups': case 'su': case 'lastlog': case 'runuser':
+      if (/^-[a-zA-Z]*[gG]$/.test(prev || '') || prev === '--gid' || prev === '--groups') return groups();
+      if (prev === '-s' || prev === '--shell') return ['/bin/bash', '/bin/sh', '/sbin/nologin', '/usr/bin/bash', '/usr/sbin/nologin'];
+      if (cmd === 'useradd' || word.startsWith('-')) return null;
+      return users();
+    case 'groupmod': case 'groupdel': case 'gpasswd': case 'newgrp': return word.startsWith('-') ? null : groups();
+    case 'crontab': if (prev === '-u') return users(); return null;
+    case 'man': case 'whatis': return Object.keys(MANDB);
+    case 'ssh': case 'ping': case 'tracepath': case 'host': case 'dig': case 'ssh-copy-id': case 'showmount': {
+      try { const names = new Set(); for (const l of readFile(P, '/etc/hosts').split('\n')) { const f = l.replace(/#.*/, '').trim().split(/\s+/); for (const x of f.slice(1)) names.add(x); } const at = /^(.*@)/.exec(word); return [...names].map((n) => (at ? at[1] : '') + n); } catch (e) { return null; }
+    }
+    case 'chown': if (!pos.length && !word.includes('/')) { const i = word.indexOf(':'); return i >= 0 ? groups().map((g) => word.slice(0, i + 1) + g) : users(); } return null;
+    case 'chgrp': if (!pos.length) return groups(); return null;
+    case 'kill': if (word.startsWith('-')) return ['-9', '-15', '-HUP', '-KILL', '-TERM', '-l', '-s']; return null;
+    default: return null;
+  }
+}
 function complete(sh, line, pos) {
+  const r = complete0(sh, line, pos);
+  return r;
+}
+function complete0(sh, line, pos) {
   const before = line.slice(0, pos);
   const m = /(\S*)$/.exec(before);
   const word = m[1];
@@ -970,6 +1133,16 @@ function complete(sh, line, pos) {
     for (const k of Object.keys(sh.aliases || {})) if (k.startsWith(word)) out.add(k);
     for (const d of (getVar(sh, 'PATH') || '').split(':')) { try { for (const n of listDir(sh.P, d).names) if (n.startsWith(word)) out.add(n); } catch (e) { /* none */ } }
     return { word, items: [...out].sort() };
+  }
+  if (/^\$\w*$/.test(word)) { const names = new Set(); try { for (const k of sh.vars.keys()) names.add(k); } catch (e) { /* none */ } for (const k of ['HOME', 'PATH', 'USER', 'SHELL', 'PWD', 'HOSTNAME', 'LANG', 'PS1', 'HISTSIZE', 'OLDPWD', 'EDITOR', 'UID']) names.add(k); return { word, items: [...names].map((n) => '$' + n).filter((n) => n.startsWith(word)).sort() }; }
+  if (/^~[\w.-]*$/.test(word)) { try { return { word, items: getPasswd(sh.P).map((u) => '~' + u.name + '/').filter((n) => n.startsWith(word)).sort() }; } catch (e) { /* none */ } }
+  {
+    const toks = before.replace(/^.*[|;&]\s*/, '').replace(/^\s+/, '').split(/\s+/);
+    let ci = 0; while (ci < toks.length - 1 && /^(sudo|time|nohup|watch|env|command)$/.test(toks[ci])) { ci++; while (ci < toks.length - 1 && toks[ci].startsWith('-')) ci++; }
+    if (toks.length - 1 > ci) {
+      let pc = null; try { pc = progComplete(sh, toks[ci], toks.slice(ci + 1, -1), word); } catch (e) { pc = null; }
+      if (pc) return { word, items: [...new Set(pc)].filter((x) => x.startsWith(word)).sort() };
+    }
   }
   const home = getVar(sh, 'HOME') || '/';
   let w = word.replace(/^~(?=\/|$)/, home);
@@ -985,7 +1158,11 @@ function complete(sh, line, pos) {
       out.add(word.slice(0, word.length - base.length) + n + (isDir ? '/' : ''));
     }
   } catch (e) { /* none */ }
-  return { word, items: [...out], files: true };
+  const cmd0 = before.replace(/^.*[|;&]\s*/, '').trim().split(/\s+/)[0];
+  const items = [...out];
+  void cmd0;
+  const dirsOnly = /^(cd|pushd|rmdir)\s/.test(before.replace(/^.*[|;&]\s*/, '').trimStart());
+  return { word, items: dirsOnly ? items.filter((x) => x.endsWith('/')) : items, files: true };
 }
 
 // ---------- console session (login prompt) ----------

@@ -408,9 +408,29 @@ body.dock-open .dock-fab { display: none; }
 .ed-head { display: flex; justify-content: space-between; gap: 10px; background: var(--term-fg); color: var(--term-bg); padding: 2px 10px; font: 12.5px var(--font-mono); }
 .ed-ta { flex: 1; min-height: 0; resize: none; border: 0; outline: 0; background: transparent; color: var(--term-fg); font: 13.5px/1.45 var(--font-mono); padding: 8px 12px; tab-size: 8; caret-color: var(--term-prompt); }
 .ed-ta:not(.ins) { caret-shape: block; }
+.ed-body { flex: 1; min-height: 0; display: flex; position: relative; }
+.ed-gut { padding: 8px 6px 8px 8px; color: #b8a14a; font: 13.5px/1.45 var(--font-mono); text-align: right; white-space: pre; overflow: hidden; user-select: none; }
+.ed-gut[hidden] { display: none; }
+.ed-wrap { flex: 1; min-width: 0; position: relative; display: flex; }
+.ed-wrap .ed-ta { position: relative; z-index: 1; white-space: pre; overflow: auto; }
+.ed-ta.vi::selection { background: rgba(200, 200, 200, 0.35); }
+.ed-ta.vis { caret-color: transparent; }
+.ed-layer { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.ed-layer-in { position: absolute; left: 0; top: 0; }
+.ed-layer .tl { position: absolute; color: #5f87d7; font: 13.5px/1.45 var(--font-mono); }
+.ed-layer .blk { position: absolute; background: rgba(200, 200, 200, 0.35); }
+.ed-status.vi { justify-content: space-between; }
+.ed-msg { flex: 1; min-width: 0; display: flex; gap: 4px; align-items: center; white-space: pre; overflow: hidden; }
+.ed-msg.err { color: var(--term-bad); }
+.ed-show { white-space: pre; color: var(--term-fg); padding: 0 14px; }
+.ed-ruler { white-space: pre; min-width: 18ch; }
 .ed-status { min-height: 22px; padding: 2px 12px; font: 12.5px var(--font-mono); color: var(--term-fg); display: flex; gap: 4px; align-items: center; border-top: 1px solid rgba(255,255,255,0.1); }
 .ed-status.err { color: var(--term-bad); }
 .ed-in { flex: 1; background: transparent; border: 0; outline: 0; color: var(--term-fg); font: inherit; }
+.pg-pre { flex: 1; min-height: 0; margin: 0; padding: 8px 12px 0; overflow: hidden; color: var(--term-fg); font: 13.5px/1.45 var(--font-mono); white-space: pre; }
+.pg-status { min-height: 22px; padding: 2px 12px 4px; font: 13.5px/1.45 var(--font-mono); color: var(--term-fg); display: flex; gap: 2px; align-items: center; }
+.pg-msg.pg-rev { background: var(--term-fg); color: var(--term-bg); padding: 0 2px; }
+.pg-q { flex: 1; }
 .ed-help { padding: 2px 12px 6px; font: 12px var(--font-mono); color: var(--term-dim); }
 .ed-help b { color: var(--term-fg); background: rgba(255,255,255,0.12); padding: 0 3px; margin-left: 8px; }
 @media (max-width: 860px) {
@@ -13567,6 +13587,11 @@ cmd('bash sh', async (c) => {
   return runScriptText(c.sh, text, c.prog, [], c.io);
 });
 cmd('vi vim view nano vimdiff', async (c) => {
+  const plus = c.args.slice(1).find((x) => /^\+/.test(x));
+  const vopt = {};
+  if (plus) { if (plus === '+') vopt.line = '$'; else if (/^\+\d+$/.test(plus)) vopt.line = +plus.slice(1); else if (/^\+\//.test(plus)) vopt.search = plus.slice(2); }
+  if (c.args.includes('-R')) vopt.readonly = true;
+  if (c.args.includes('--version')) { c.out('VIM - Vi IMproved 9.1 (2024 Jan 02, compiled Jan 01 2025 00:00:00)\nIncluded patches: 1-1066\nModified by <bugzilla@redhat.com>\n'); return 0; }
   const files = c.args.slice(1).filter((x) => !x.startsWith('-') && !x.startsWith('+'));
   if (!c.term || !c.term.edit) return c.fail(`${c.prog}: editors need the browser lab terminal`);
   const f = files[0];
@@ -13575,8 +13600,14 @@ cmd('vi vim view nano vimdiff', async (c) => {
   let exists = false;
   const r0 = tryResolve(c.P, f, true);
   if (r0) { if (r0.n.t === 'd') { c.err(`"${f}" is a directory\n`); return 1; } try { cur = readFile(c.P, f); exists = true; } catch (e) { return c.fail(`"${f}" [Permission Denied]`); } }
-  const ro = c.prog === 'view' || (r0 && !canAccess(c.P, r0.n, 2, r0.real));
-  const res = await c.term.edit(f, cur, c.prog === 'nano' ? 'nano' : 'vi', { readonly: ro, isNew: !exists, save: (text) => { try { writeFile(c.P, f, text); return null; } catch (e) { return errmsg(e); } } });
+  const ro = c.prog === 'view' || vopt.readonly || (r0 && !canAccess(c.P, r0.n, 2, r0.real));
+  const res = await c.term.edit(f, cur, c.prog === 'nano' ? 'nano' : 'vi', Object.assign(vopt, {
+    readonly: ro, isNew: !exists, cwd: c.P.cwd,
+    save: (text) => { try { writeFile(c.P, f, text); return null; } catch (e) { return errmsg(e); } },
+    saveAs: (fn, text, bang) => { const ex = tryResolve(c.P, fn, true); if (ex && ex.n.t === 'd') return { error: `E502: "${fn}" is a directory` }; if (ex && !bang) return { error: 'E13: File exists (add ! to override)' }; try { writeFile(c.P, fn, text); return { isNew: !ex }; } catch (e) { return { error: `"${fn}" E212: Can't open file for writing` }; } },
+    read: (fn) => { try { const r = tryResolve(c.P, fn, true); if (!r || r.n.t !== 'f') return { error: `E484: Can't open file ${fn}` }; return { text: readFile(c.P, fn) }; } catch (e) { return { error: `E484: Can't open file ${fn}` }; } },
+    complete: (w) => { try { const dir = w.includes('/') ? w.slice(0, w.lastIndexOf('/') + 1) : ''; const r = resolve(c.P, dir || '.', true); return Object.keys(r.n.k).filter((n) => n.startsWith(w.slice(dir.length)) && (!n.startsWith('.') || w.slice(dir.length).startsWith('.'))).sort().map((n) => { const ch = childNode(c.P, r, n); return dir + n + (ch && ch.n && ch.n.t === 'd' ? '/' : ''); }); } catch (e) { return []; } },
+  }));
   void res;
   return 0;
 });
@@ -13618,11 +13649,13 @@ SIMHOOKS.repl = async (sh, term, o) => {
     if (src.trim()) {
       const hist = sh.hist;
       const t = src.trim();
-      if (/^!!$/.test(t) && hist.length) { src = hist[hist.length - 1]; term.write(src + '\n'); }
-      else if (/^!\d+$/.test(t)) { const e = hist[+t.slice(1) - 1]; if (!e) { term.write(`bash: ${t}: event not found\n`); continue; } src = e; term.write(src + '\n'); }
-      else if (/^![A-Za-z][^\s]*$/.test(t)) { const pre = t.slice(1); const e = [...hist].reverse().find((x) => x.startsWith(pre)); if (!e) { term.write(`bash: ${t}: event not found\n`); continue; } src = e; term.write(src + '\n'); }
+      void t;
+      const hx = histExpand(src, hist);
+      if (hx.error) { term.write(hx.error + '\n'); continue; }
+      if (hx.changed) { src = hx.line; term.write(src + '\n'); }
       if (hist[hist.length - 1] !== src) hist.push(src);
       if (hist.length > 1000) hist.shift();
+      if (hx.print) continue;
     }
     try { await shellRun(sh, src, io); }
     catch (e) {
@@ -13634,7 +13667,157 @@ SIMHOOKS.repl = async (sh, term, o) => {
     if (term.afterCommand) term.afterCommand();
   }
 };
+// Interactive history expansion: !! !n !-n !str !?str? with word designators (!$ !^ !* !:n !:n-m)
+// and modifiers (:h :t :r :e :p :s/a/b/ :gs/a/b/), plus ^old^new quick substitution.
+function histWords(line) {
+  const out = []; let cur = ''; let q = null; let has = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (q) { cur += ch; if (ch === q) q = null; else if (ch === '\\' && q === '"' && i + 1 < line.length) cur += line[++i]; continue; }
+    if (ch === "'" || ch === '"') { q = ch; cur += ch; has = true; continue; }
+    if (ch === '\\' && i + 1 < line.length) { cur += ch + line[++i]; has = true; continue; }
+    if (/\s/.test(ch)) { if (has) { out.push(cur); cur = ''; has = false; } continue; }
+    if (/[|&;<>()]/.test(ch)) { if (has) { out.push(cur); cur = ''; has = false; } let op = ch; while (i + 1 < line.length && /[|&;<>]/.test(line[i + 1]) && op.length < 2) op += line[++i]; out.push(op); continue; }
+    cur += ch; has = true;
+  }
+  if (has) out.push(cur);
+  return out;
+}
+function histExpand(line, hist) {
+  let m;
+  if ((m = /^\^([^^]*)\^([^^]*)\^?(.*)$/.exec(line))) {
+    const prev = hist[hist.length - 1];
+    if (!prev || !m[1] || !prev.includes(m[1])) return { error: `bash: :s^${m[1]}^${m[2]}^: substitution failed` };
+    return { line: prev.replace(m[1], m[2]) + m[3], changed: true };
+  }
+  let out = ''; let changed = false; let print = false; let q = null;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '\\' && i + 1 < line.length) { out += ch + line[++i]; continue; }
+    if (ch === "'" && q !== '"') { q = q === "'" ? null : "'"; out += ch; continue; }
+    if (ch === '"' && q !== "'") { q = q === '"' ? null : '"'; out += ch; continue; }
+    if (ch !== '!' || q === "'") { out += ch; continue; }
+    const nx = line[i + 1];
+    const pv = line[i - 1];
+    if (nx === undefined || /[\s=(]/.test(nx) || (q === '"' && nx === '"') || pv === '$' || pv === '{' || pv === '[') { out += ch; continue; }
+    let j = i + 1; let ev = null;
+    if (nx === '!') { ev = hist.length - 1; j = i + 2; }
+    else if (/\d/.test(nx)) { const d = /^\d+/.exec(line.slice(j))[0]; ev = +d - 1; j += d.length; }
+    else if (nx === '-' && /\d/.test(line[j + 1] || '')) { const d = /^\d+/.exec(line.slice(j + 1))[0]; ev = hist.length - +d; j += 1 + d.length; }
+    else if (nx === '?') { const e2 = line.indexOf('?', j + 1); const str = line.slice(j + 1, e2 < 0 ? undefined : e2); j = e2 < 0 ? line.length : e2 + 1; for (let k = hist.length - 1; k >= 0; k--) if (hist[k].includes(str)) { ev = k; break; } if (ev == null) return { error: `bash: !?${str}: event not found` }; }
+    else if ('$^*:'.includes(nx)) { ev = hist.length - 1; j = i + 1; }
+    else { const m2 = /^[^\s:;&|<>()"'`]+/.exec(line.slice(j)); if (!m2) { out += ch; continue; } const str = m2[0]; j += str.length; for (let k = hist.length - 1; k >= 0; k--) if (hist[k].startsWith(str)) { ev = k; break; } if (ev == null) return { error: `bash: !${str}: event not found` }; }
+    if (ev == null || ev < 0 || ev >= hist.length) return { error: `bash: ${line.slice(i, j) || '!'}: event not found` };
+    let text = hist[ev];
+    let colon = false;
+    if (line[j] === ':' && /[\d^$*-]/.test(line[j + 1] || '')) { j++; colon = true; }
+    const wm = /^(\^|\$|\*|\d+-\d+|\d+-|\d+\*|-\d+|\d+)/.exec(line.slice(j));
+    if (wm && (colon || '^$*'.includes(line[j]))) {
+      const wd = wm[1]; j += wd.length;
+      const words = histWords(text); const last = words.length - 1;
+      const idx = (x) => (x === '^' ? 1 : x === '$' ? last : +x);
+      let sel;
+      if (wd === '*') sel = words.slice(1);
+      else if (/^\d+\*$/.test(wd)) sel = words.slice(+wd.slice(0, -1));
+      else if (/^\d+-$/.test(wd)) sel = words.slice(+wd.slice(0, -1), last);
+      else if (/^-\d+$/.test(wd)) sel = words.slice(0, +wd.slice(1) + 1);
+      else if (/^\d+-\d+$/.test(wd)) { const [a, b] = wd.split('-').map(Number); sel = words.slice(a, b + 1); }
+      else { const k = idx(wd); if (k > last || k < 0) return { error: `bash: ${line.slice(i, j)}: bad word specifier` }; sel = [words[k]]; }
+      text = sel.join(' ');
+    }
+    let mm;
+    while ((mm = /^:([htrep]|g?s([^\w\s])((?:\\.|.)*?)\2((?:\\.|.)*?)(?:\2|$))/.exec(line.slice(j)))) {
+      const mod = mm[1];
+      if (mod === 'h') text = text.includes('/') ? text.replace(/\/[^/]*$/, '') || '/' : text;
+      else if (mod === 't') text = text.replace(/^.*\//, '');
+      else if (mod === 'r') text = text.replace(/\.[^./]*$/, '');
+      else if (mod === 'e') { const e3 = /\.[^./]*$/.exec(text); text = e3 ? e3[0] : ''; }
+      else if (mod === 'p') print = true;
+      else { const from = mm[3], to = mm[4]; if (!from || !text.includes(from)) return { error: `bash: :s${mm[2]}${from}${mm[2]}${to}: substitution failed` }; text = mod[0] === 'g' ? text.split(from).join(to.replace(/&/g, from)) : text.replace(from, () => to.replace(/&/g, from)); }
+      j += mm[0].length;
+    }
+    out += text; changed = true; i = j - 1;
+  }
+  return { line: out, changed, print };
+}
+// Programmable completion like bash-completion on RHEL: subcommands, units, services, packages, users...
+const SYSTEMCTL_VERBS = ['add-requires', 'add-wants', 'cancel', 'cat', 'daemon-reexec', 'daemon-reload', 'default', 'disable', 'edit', 'emergency', 'enable', 'get-default', 'halt', 'help', 'hibernate', 'is-active', 'is-enabled', 'is-failed', 'is-system-running', 'isolate', 'kill', 'list-dependencies', 'list-jobs', 'list-sockets', 'list-timers', 'list-unit-files', 'list-units', 'mask', 'poweroff', 'preset', 'reboot', 'reenable', 'reload', 'reload-or-restart', 'rescue', 'reset-failed', 'restart', 'revert', 'set-default', 'set-property', 'show', 'show-environment', 'start', 'status', 'stop', 'suspend', 'try-restart', 'unmask'];
+const FWCMD_OPTS = ['--add-forward-port=', '--add-interface=', '--add-masquerade', '--add-port=', '--add-rich-rule=', '--add-service=', '--add-source=', '--change-interface=', '--complete-reload', '--delete-zone=', '--get-active-zones', '--get-default-zone', '--get-services', '--get-zones', '--help', '--info-service=', '--info-zone=', '--list-all', '--list-all-zones', '--list-interfaces', '--list-ports', '--list-rich-rules', '--list-services', '--list-sources', '--new-zone=', '--permanent', '--query-port=', '--query-service=', '--reload', '--remove-interface=', '--remove-masquerade', '--remove-port=', '--remove-rich-rule=', '--remove-service=', '--remove-source=', '--runtime-to-permanent', '--set-default-zone=', '--state', '--version', '--zone='];
+const DNF_VERBS = ['autoremove', 'check-update', 'clean', 'config-manager', 'distro-sync', 'downgrade', 'group', 'history', 'info', 'install', 'list', 'makecache', 'mark', 'module', 'provides', 'reinstall', 'remove', 'repoinfo', 'repolist', 'repoquery', 'search', 'swap', 'upgrade'];
+function progComplete(sh, cmd, args, word) {
+  const P = sh.P;
+  const pos = args.filter((a) => !a.startsWith('-'));
+  const prev = args[args.length - 1];
+  const users = () => getPasswd(P).map((u) => u.name);
+  const groups = () => getGroup(P).map((g) => g.name);
+  const units = () => { const out = new Set(); for (const d of ['/usr/lib/systemd/system', '/etc/systemd/system']) { try { for (const n of listDir(P, d).names) if (/\.(service|timer|target|socket|mount|path|automount|swap)$/.test(n) && !n.includes('@.')) out.add(n); } catch (e) { /* none */ } } return [...out]; };
+  switch (cmd) {
+    case 'systemctl': {
+      if (word.startsWith('-')) return ['--all', '--failed', '--force', '--global', '--no-pager', '--now', '--state=', '--type=', '--user', '-l', '--full'];
+      if (!pos.length) return SYSTEMCTL_VERBS;
+      if (/^(set-default|isolate)$/.test(pos[0])) return units().filter((u) => u.endsWith('.target'));
+      if (/^(daemon-reload|get-default|list-|poweroff|reboot|halt|default|rescue|emergency)/.test(pos[0])) return [];
+      return units();
+    }
+    case 'journalctl': if (prev === '-u' || prev === '--unit') return units(); if (prev === '-p' || prev === '--priority') return ['emerg', 'alert', 'crit', 'err', 'warning', 'notice', 'info', 'debug']; if (word.startsWith('-')) return ['--boot', '--follow', '--list-boots', '--no-pager', '--priority=', '--since=', '--unit=', '--until=', '-b', '-e', '-f', '-n', '-p', '-u', '-x']; return null;
+    case 'firewall-cmd': {
+      const m = /^(--(?:add|remove|query|info)-service=)(.*)$/.exec(word); if (m) return Object.keys(FWSVC).sort().map((x) => m[1] + x);
+      const z = /^(--(?:zone|set-default-zone|info-zone|delete-zone)=)(.*)$/.exec(word); if (z) return FWZONES.map((x) => z[1] + x);
+      return FWCMD_OPTS;
+    }
+    case 'dnf': case 'yum': {
+      if (word.startsWith('-')) return ['--assumeyes', '--disablerepo=', '--enablerepo=', '--help', '--nogpgcheck', '--refresh', '-y'];
+      if (!pos.length) return DNF_VERBS;
+      if (/^(install|info|reinstall|provides|search)$/.test(pos[0])) return Object.keys(PKGS);
+      if (/^(remove|erase|upgrade|update|downgrade)$/.test(pos[0])) return Object.keys(P.h.pkgs || {});
+      if (pos[0] === 'group') return pos.length === 1 ? ['info', 'install', 'list', 'remove', 'upgrade'] : [];
+      if (pos[0] === 'config-manager') return ['--add-repo', '--set-disabled', '--set-enabled', 'addrepo', 'setopt'];
+      return [];
+    }
+    case 'rpm': if (args.some((a) => /^-q/.test(a) && !/f/.test(a))) return Object.keys(P.h.pkgs || {}); return null;
+    case 'nmcli': {
+      const objs = ['agent', 'connection', 'device', 'general', 'help', 'monitor', 'networking', 'radio'];
+      if (!pos.length) return word.startsWith('-') ? ['--ask', '--fields', '--pretty', '--show-secrets', '--terse', '-f', '-p', '-t'] : objs;
+      const o = objs.find((x) => x.startsWith(pos[0])) || pos[0];
+      if (o === 'connection') {
+        if (pos.length === 1) return ['add', 'clone', 'delete', 'down', 'edit', 'export', 'import', 'load', 'migrate', 'modify', 'monitor', 'reload', 'show', 'up'];
+        if (pos.length === 2 && /^(up|down|modify|mod|delete|del|show|s|clone|edit)$/.test(pos[1])) { try { return listDir(P, '/etc/NetworkManager/system-connections').names.filter((n) => n.endsWith('.nmconnection')).map((n) => n.replace(/\.nmconnection$/, '')); } catch (e) { return []; } }
+        if (/^(modify|mod|add|a)$/.test(pos[1])) return ['autoconnect', 'con-name', 'connection.autoconnect', 'ifname', 'ipv4.addresses', 'ipv4.dns', 'ipv4.dns-search', 'ipv4.gateway', 'ipv4.method', 'ipv6.addresses', 'ipv6.gateway', 'ipv6.method', 'type', '+ipv4.addresses', '+ipv4.dns', '-ipv4.addresses'];
+        return [];
+      }
+      if (o === 'device') return pos.length === 1 ? ['connect', 'delete', 'disconnect', 'down', 'lldp', 'modify', 'monitor', 'reapply', 'set', 'show', 'status', 'up', 'wifi'] : ['enp0s1', 'lo'];
+      if (o === 'general') return pos.length === 1 ? ['hostname', 'logging', 'permissions', 'reload', 'status'] : [];
+      if (o === 'networking') return pos.length === 1 ? ['connectivity', 'off', 'on'] : [];
+      return [];
+    }
+    case 'semanage': if (!pos.length) return ['boolean', 'dontaudit', 'export', 'fcontext', 'ibendport', 'ibpkey', 'import', 'interface', 'login', 'module', 'node', 'permissive', 'port', 'user']; if (word.startsWith('-')) return ['--add', '--delete', '--list', '--modify', '--type', '-a', '-d', '-l', '-m', '-p', '-t']; if (prev === '-p' || prev === '--proto') return ['tcp', 'udp']; if (prev === '-t' || prev === '--type') return pos[0] === 'port' ? ['http_port_t', 'ssh_port_t', 'http_cache_port_t', 'mysqld_port_t'] : ['httpd_sys_content_t', 'httpd_sys_rw_content_t', 'public_content_t', 'samba_share_t', 'nfs_t', 'user_home_dir_t', 'var_log_t']; return null;
+    case 'setsebool': case 'getsebool': if (word.startsWith('-')) return cmd === 'getsebool' ? ['-a'] : ['-P']; return pos.length && cmd === 'setsebool' ? ['on', 'off', '1', '0'] : Object.keys(SELPOL.bools).sort();
+    case 'setenforce': return ['0', '1', 'Enforcing', 'Permissive'];
+    case 'tuned-adm': if (!pos.length) return ['active', 'auto_profile', 'list', 'off', 'profile', 'profile_info', 'profile_mode', 'recommend', 'verify']; if (/^(profile|profile_info)$/.test(pos[0])) return Object.keys(TUNED_PROFILES); return [];
+    case 'timedatectl': if (!pos.length) return ['list-timezones', 'set-local-rtc', 'set-ntp', 'set-time', 'set-timezone', 'show', 'status', 'timesync-status']; if (pos[0] === 'set-timezone') return Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : []; if (pos[0] === 'set-ntp' || pos[0] === 'set-local-rtc') return ['false', 'true']; return [];
+    case 'hostnamectl': if (!pos.length) return ['chassis', 'deployment', 'hostname', 'icon-name', 'location', 'set-hostname', 'status']; return [];
+    case 'usermod': case 'useradd': case 'chage': case 'passwd': case 'userdel': case 'id': case 'groups': case 'su': case 'lastlog': case 'runuser':
+      if (/^-[a-zA-Z]*[gG]$/.test(prev || '') || prev === '--gid' || prev === '--groups') return groups();
+      if (prev === '-s' || prev === '--shell') return ['/bin/bash', '/bin/sh', '/sbin/nologin', '/usr/bin/bash', '/usr/sbin/nologin'];
+      if (cmd === 'useradd' || word.startsWith('-')) return null;
+      return users();
+    case 'groupmod': case 'groupdel': case 'gpasswd': case 'newgrp': return word.startsWith('-') ? null : groups();
+    case 'crontab': if (prev === '-u') return users(); return null;
+    case 'man': case 'whatis': return Object.keys(MANDB);
+    case 'ssh': case 'ping': case 'tracepath': case 'host': case 'dig': case 'ssh-copy-id': case 'showmount': {
+      try { const names = new Set(); for (const l of readFile(P, '/etc/hosts').split('\n')) { const f = l.replace(/#.*/, '').trim().split(/\s+/); for (const x of f.slice(1)) names.add(x); } const at = /^(.*@)/.exec(word); return [...names].map((n) => (at ? at[1] : '') + n); } catch (e) { return null; }
+    }
+    case 'chown': if (!pos.length && !word.includes('/')) { const i = word.indexOf(':'); return i >= 0 ? groups().map((g) => word.slice(0, i + 1) + g) : users(); } return null;
+    case 'chgrp': if (!pos.length) return groups(); return null;
+    case 'kill': if (word.startsWith('-')) return ['-9', '-15', '-HUP', '-KILL', '-TERM', '-l', '-s']; return null;
+    default: return null;
+  }
+}
 function complete(sh, line, pos) {
+  const r = complete0(sh, line, pos);
+  return r;
+}
+function complete0(sh, line, pos) {
   const before = line.slice(0, pos);
   const m = /(\S*)$/.exec(before);
   const word = m[1];
@@ -13646,6 +13829,16 @@ function complete(sh, line, pos) {
     for (const k of Object.keys(sh.aliases || {})) if (k.startsWith(word)) out.add(k);
     for (const d of (getVar(sh, 'PATH') || '').split(':')) { try { for (const n of listDir(sh.P, d).names) if (n.startsWith(word)) out.add(n); } catch (e) { /* none */ } }
     return { word, items: [...out].sort() };
+  }
+  if (/^\$\w*$/.test(word)) { const names = new Set(); try { for (const k of sh.vars.keys()) names.add(k); } catch (e) { /* none */ } for (const k of ['HOME', 'PATH', 'USER', 'SHELL', 'PWD', 'HOSTNAME', 'LANG', 'PS1', 'HISTSIZE', 'OLDPWD', 'EDITOR', 'UID']) names.add(k); return { word, items: [...names].map((n) => '$' + n).filter((n) => n.startsWith(word)).sort() }; }
+  if (/^~[\w.-]*$/.test(word)) { try { return { word, items: getPasswd(sh.P).map((u) => '~' + u.name + '/').filter((n) => n.startsWith(word)).sort() }; } catch (e) { /* none */ } }
+  {
+    const toks = before.replace(/^.*[|;&]\s*/, '').replace(/^\s+/, '').split(/\s+/);
+    let ci = 0; while (ci < toks.length - 1 && /^(sudo|time|nohup|watch|env|command)$/.test(toks[ci])) { ci++; while (ci < toks.length - 1 && toks[ci].startsWith('-')) ci++; }
+    if (toks.length - 1 > ci) {
+      let pc = null; try { pc = progComplete(sh, toks[ci], toks.slice(ci + 1, -1), word); } catch (e) { pc = null; }
+      if (pc) return { word, items: [...new Set(pc)].filter((x) => x.startsWith(word)).sort() };
+    }
   }
   const home = getVar(sh, 'HOME') || '/';
   let w = word.replace(/^~(?=\/|$)/, home);
@@ -13661,7 +13854,11 @@ function complete(sh, line, pos) {
       out.add(word.slice(0, word.length - base.length) + n + (isDir ? '/' : ''));
     }
   } catch (e) { /* none */ }
-  return { word, items: [...out], files: true };
+  const cmd0 = before.replace(/^.*[|;&]\s*/, '').trim().split(/\s+/)[0];
+  const items = [...out];
+  void cmd0;
+  const dirsOnly = /^(cd|pushd|rmdir)\s/.test(before.replace(/^.*[|;&]\s*/, '').trimStart());
+  return { word, items: dirsOnly ? items.filter((x) => x.endsWith('/')) : items, files: true };
 }
 
 // ---------- console session (login prompt) ----------
@@ -14725,6 +14922,64 @@ const GPG_KEYS = ['gpg-pubkey-fd431d51-4ae0493b', 'gpg-pubkey-5a6340b3-6229229e'
   });
 }
 
+
+// ---------- pager: man, less, more, and long systemctl / journalctl output ----------
+function captureRun(fn, c) {
+  const buf = [];
+  const w = { write: (x) => buf.push(x), get isTTY() { return true; } };
+  const c2 = Object.assign({}, c, { stdout: w, io: Object.assign({}, c.io, { stdout: w }), out: (x) => buf.push(x) });
+  return Promise.resolve(fn(c2)).then((rc) => ({ rc, text: buf.join('') }));
+}
+function canPage(c) { return !!(c.stdout && c.stdout.isTTY && c.term && c.term.page); }
+async function pageText(c, text, o) {
+  if (!text) return;
+  if (o.quitIfOne && text.replace(/\n$/, '').split('\n').length <= c.term.rows()) { c.out(text); return; }
+  await c.term.page(text, o);
+}
+{
+  const man0 = CMDS.man;
+  cmd('man', async (c) => {
+    const a = c.args.slice(1);
+    if (!canPage(c) || a[0] === '-k' || a[0] === '-f' || !a.length) return man0(c);
+    const r = await captureRun(man0, c);
+    if (r.rc !== 0 || !r.text) { c.out(r.text); return r.rc; }
+    const name = /^\d$/.test(a[0]) ? a[1] : a[0];
+    const sec = (/\((\d)\)/.exec(r.text.split('\n')[0]) || [0, 1])[1];
+    await c.term.page(r.text, { man: `${name}(${sec})` });
+    return 0;
+  });
+  const less0 = CMDS.less;
+  const pagerCmd = (prog) => async (c) => {
+    const files = c.args.slice(1).filter((x) => !x.startsWith('-') && !x.startsWith('+'));
+    if (!canPage(c)) return less0(c);
+    if (!files.length && c.stdin.isTTY) return c.fail(prog === 'less' ? 'Missing filename ("less --help" for help)' : 'usage: more [options] <file>...');
+    const r = await captureRun(less0, c);
+    if (!r.text) return r.rc;
+    if (prog === 'more') await pageText(c, r.text, { more: true, quitIfOne: true, keep: true });
+    else await c.term.page(r.text, { name: files.length === 1 ? files[0] : null });
+    return r.rc;
+  };
+  cmd('less', pagerCmd('less'));
+  cmd('more', pagerCmd('more'));
+  const jc0 = CMDS.journalctl;
+  cmd('journalctl', async (c) => {
+    const a = c.args.slice(1);
+    if (!canPage(c) || a.some((x) => /^(-f|--follow|--no-pager|--list-boots|--vacuum|--disk-usage|--flush|--rotate|--verify)/.test(x) || /^-[a-zA-Z]*f/.test(x) && !x.startsWith('--'))) return jc0(c);
+    const r = await captureRun(jc0, c);
+    await pageText(c, r.text, { quitIfOne: true, keep: true, name: null });
+    return r.rc;
+  });
+  const sc0 = CMDS.systemctl;
+  cmd('systemctl', async (c) => {
+    const a = c.args.slice(1);
+    const verb = a.find((x) => !x.startsWith('-')) || 'list-units';
+    if (!canPage(c) || a.includes('--no-pager') || !/^(status|list-units|list-unit-files|list-timers|list-dependencies|list-sockets|cat|show|help)$/.test(verb)) return sc0(c);
+    const r = await captureRun(sc0, c);
+    await pageText(c, r.text, { quitIfOne: true, keep: true });
+    return r.rc;
+  });
+}
+
 return Object.assign(RHSIM_API, { CMDS, BUILTINS, SIMHOOKS });
 })();
 
@@ -14818,7 +15073,8 @@ return Object.assign(RHSIM_API, { CMDS, BUILTINS, SIMHOOKS });
       const shown = p.echo ? p.buf : '';
       const pos = p.echo ? p.pos : 0;
       const before = esc(shown.slice(0, pos)), at = shown[pos] ? esc(shown[pos]) : ' ', after = esc(shown.slice(pos + 1));
-      this.lineEl.innerHTML = ansiHtml(p.prompt, Object.assign({}, this.sgr)) + before + `<span class="vt-cur">${at}</span>` + after;
+      const pr = p.rs ? esc(`(${p.rs.fail ? 'failed ' : ''}reverse-i-search)\`${p.rs.q}': `) : ansiHtml(p.prompt, Object.assign({}, this.sgr));
+      this.lineEl.innerHTML = pr + before + `<span class="vt-cur">${at}</span>` + after;
       this.stick();
     }
     readLine(prompt, o) {
@@ -14870,6 +15126,8 @@ return Object.assign(RHSIM_API, { CMDS, BUILTINS, SIMHOOKS });
       const p = this.pending;
       if (!p) return;
       if (p.raw) { this.finish(v[0]); return; }
+      if (p.rs && !v.includes('\n')) { p.rs.q += v; this.rsFind(p.rs.idx, true); return; }
+      if (p.esc) { p.esc = false; if (v === '.' || v === '_') { this.lastArg(p); return; } if (v === 'b' || v === 'f' || v === 'd') { this.metaKey(p, 'Key' + v.toUpperCase()); return; } }
       if (v.includes('\n')) { this.paste(v); return; }
       p.buf = p.buf.slice(0, p.pos) + v + p.buf.slice(p.pos); p.pos += v.length; this.render();
     }
@@ -14899,7 +15157,7 @@ return Object.assign(RHSIM_API, { CMDS, BUILTINS, SIMHOOKS });
         if (window.getSelection().toString()) return;
         e.preventDefault();
         if (p && p.raw) { this.finish('^C'); return; }
-        if (p) { this.write(p.prompt + (p.echo ? p.buf : '') + '^C\n'); this.typeahead = []; if (p.repl) this.finish('\x03'); else { this.intr = true; this.finish(null); } return; }
+        if (p) { p.rs = null; this.write(p.prompt + (p.echo ? p.buf : '') + '^C\n'); this.typeahead = []; if (p.repl) this.finish('\x03'); else { this.intr = true; this.finish(null); } return; }
         this.write('^C'); this.interrupt(); return;
       }
       if (p && p.raw) {
@@ -14913,25 +15171,49 @@ return Object.assign(RHSIM_API, { CMDS, BUILTINS, SIMHOOKS });
       if (!p) { if (e.ctrlKey && (k === 'd' || k === 'D')) e.preventDefault(); return; }
       const ins = (s) => { p.buf = p.buf.slice(0, p.pos) + s + p.buf.slice(p.pos); p.pos += s.length; };
       if (k !== 'Tab') p.tabs = 0;
-      if (e.ctrlKey) {
+      if (p.rs) {
         const c = k.toLowerCase();
+        if (e.ctrlKey && c === 'r') { e.preventDefault(); this.rsFind(p.rs.idx - 1, true); return; }
+        if (e.ctrlKey && c === 'g') { e.preventDefault(); p.buf = p.rs.orig; p.pos = p.rs.origPos; p.rs = null; this.render(); return; }
+        if (k === 'Backspace') { e.preventDefault(); p.rs.q = p.rs.q.slice(0, -1); this.rsFind(p.hist.length - 1, true); return; }
+        if (k.length === 1 && !e.ctrlKey && !e.altKey) { e.preventDefault(); p.rs.q += k; this.rsFind(p.rs.idx, true); return; }
+        if (k === 'Shift' || k === 'Control' || k === 'Alt' || k === 'Meta') return;
+        p.rs = null;
+        if (k === 'Escape') { e.preventDefault(); this.render(); return; }
+        if (e.ctrlKey && c === 'j') { e.preventDefault(); this.render(); return; }
+      }
+      if (p.esc && !e.ctrlKey && !e.altKey && k !== 'Escape' && k.length === 1) {
+        p.esc = false;
+        if (k === '.' || k === '_') { e.preventDefault(); this.lastArg(p); return; }
+        if (/^[bfdulc]$/.test(k)) { e.preventDefault(); this.metaKey(p, 'Key' + k.toUpperCase()); return; }
+      } else if (k !== 'Escape' && k !== 'Shift') p.esc = false;
+      if (e.ctrlKey && !e.altKey) {
+        const c = k.toLowerCase();
+        if (k === 'ArrowLeft' || k === 'ArrowRight') { e.preventDefault(); this.metaKey(p, k === 'ArrowLeft' ? 'KeyB' : 'KeyF'); return; }
         if (c === 'd') { e.preventDefault(); if (!p.buf) { if (p.stdin && !p.repl) this.write(p.prompt); this.finish(null); } else if (p.pos < p.buf.length) { p.buf = p.buf.slice(0, p.pos) + p.buf.slice(p.pos + 1); this.render(); } return; }
         if (c === 'a') { e.preventDefault(); p.pos = 0; this.render(); return; }
         if (c === 'e') { e.preventDefault(); p.pos = p.buf.length; this.render(); return; }
-        if (c === 'u') { e.preventDefault(); p.buf = p.buf.slice(p.pos); p.pos = 0; this.render(); return; }
-        if (c === 'k') { e.preventDefault(); p.buf = p.buf.slice(0, p.pos); this.render(); return; }
-        if (c === 'w') { e.preventDefault(); const b = p.buf.slice(0, p.pos).replace(/\S+\s*$/, ''); p.buf = b + p.buf.slice(p.pos); p.pos = b.length; this.render(); return; }
+        if (c === 'u') { e.preventDefault(); if (p.pos) this.kill = p.buf.slice(0, p.pos); p.buf = p.buf.slice(p.pos); p.pos = 0; this.render(); return; }
+        if (c === 'k') { e.preventDefault(); if (p.pos < p.buf.length) this.kill = p.buf.slice(p.pos); p.buf = p.buf.slice(0, p.pos); this.render(); return; }
+        if (c === 'w') { e.preventDefault(); const b = p.buf.slice(0, p.pos).replace(/\S+\s*$/, ''); if (b.length < p.pos) this.kill = p.buf.slice(b.length, p.pos); p.buf = b + p.buf.slice(p.pos); p.pos = b.length; this.render(); return; }
+        if (c === 'y') { e.preventDefault(); if (this.kill) { ins(this.kill); this.render(); } return; }
+        if (c === 'h') { e.preventDefault(); if (p.pos) { p.buf = p.buf.slice(0, p.pos - 1) + p.buf.slice(p.pos); p.pos--; this.render(); } return; }
+        if (c === 't') { e.preventDefault(); if (p.buf.length >= 2 && p.pos > 0) { let i = p.pos === p.buf.length ? p.pos - 1 : p.pos; const a2 = p.buf[i - 1], b2 = p.buf[i]; p.buf = p.buf.slice(0, i - 1) + b2 + a2 + p.buf.slice(i + 1); p.pos = Math.min(p.buf.length, i + 1); this.render(); } return; }
         if (c === 'b') { e.preventDefault(); if (p.pos) p.pos--; this.render(); return; }
         if (c === 'f') { e.preventDefault(); if (p.pos < p.buf.length) p.pos++; this.render(); return; }
         if (c === 'p' || c === 'n') { e.preventDefault(); this.histMove(c === 'p' ? -1 : 1); return; }
-        if (c === 'r') { e.preventDefault(); return; }
+        if (c === 'j' || c === 'm') { e.preventDefault(); this.enter(); return; }
+        if (c === 'r' || c === 's') { e.preventDefault(); if (!p.hist) return; p.rs = { q: '', idx: p.hist.length, fail: false, orig: p.buf, origPos: p.pos }; this.render(); return; }
+        if (c === 'g') { e.preventDefault(); return; }
+        if (c === '_' || c === '/') { e.preventDefault(); return; }
         return;
       }
-      if (e.altKey) {
-        if (k === 'b' || k === '∫') { e.preventDefault(); const m = /\S+\s*$/.exec(p.buf.slice(0, p.pos)); p.pos = m ? m.index : 0; this.render(); return; }
-        if (k === 'f' || k === 'ƒ') { e.preventDefault(); const m = /^\s*\S+/.exec(p.buf.slice(p.pos)); p.pos += m ? m[0].length : 0; this.render(); return; }
-        if (k === '.' || k === '≥') { e.preventDefault(); if (p.hist && p.hist.length) { const w = p.hist[p.hist.length - 1].trim().split(/\s+/).pop(); ins(w); this.render(); } return; }
+      if (e.altKey && !e.ctrlKey) {
+        if (k === 'ArrowLeft' || k === 'ArrowRight') { e.preventDefault(); this.metaKey(p, k === 'ArrowLeft' ? 'KeyB' : 'KeyF'); return; }
+        if (e.code === 'Period' || e.code === 'Minus' && e.shiftKey) { e.preventDefault(); this.lastArg(p); return; }
+        if (['KeyB', 'KeyF', 'KeyD', 'KeyU', 'KeyL', 'KeyC', 'Backspace'].includes(e.code)) { e.preventDefault(); this.metaKey(p, e.code); return; }
       }
+      if (k === 'Escape') { e.preventDefault(); p.esc = true; return; }
       switch (k) {
         case 'Enter': e.preventDefault(); this.enter(); return;
         case 'Backspace': e.preventDefault(); if (p.pos) { p.buf = p.buf.slice(0, p.pos - 1) + p.buf.slice(p.pos); p.pos--; this.render(); } return;
@@ -14943,9 +15225,44 @@ return Object.assign(RHSIM_API, { CMDS, BUILTINS, SIMHOOKS });
         case 'ArrowUp': e.preventDefault(); this.histMove(-1); return;
         case 'ArrowDown': e.preventDefault(); this.histMove(1); return;
         case 'Tab': e.preventDefault(); this.tab(); return;
-        case 'Escape': e.preventDefault(); return;
       }
       if (k.length === 1) { e.preventDefault(); ins(k); this.render(); }
+    }
+    rsFind(from, inclusive) {
+      const p = this.pending; const rs = p.rs; if (!rs) return;
+      if (!rs.q) { rs.fail = false; this.render(); return; }
+      for (let k = Math.min(from, p.hist.length - 1); k >= 0; k--) {
+        const i = p.hist[k].lastIndexOf(rs.q);
+        if (i >= 0) { rs.idx = k; rs.fail = false; p.buf = p.hist[k]; p.pos = i; this.render(); return; }
+      }
+      void inclusive; rs.fail = true; this.render();
+    }
+    lastArg(p) {
+      if (!p.hist || !p.hist.length) return;
+      p.la = p.la && p.la.at === p.pos && p.la.buf === p.buf ? p.la : null;
+      const n = p.la ? p.la.n + 1 : 1;
+      const src = p.hist[p.hist.length - n]; if (!src) return;
+      const w = src.trim().split(/\s+/).pop();
+      if (p.la) { p.buf = p.buf.slice(0, p.la.start) + p.buf.slice(p.pos); p.pos = p.la.start; }
+      const start = p.pos;
+      p.buf = p.buf.slice(0, p.pos) + w + p.buf.slice(p.pos); p.pos += w.length;
+      p.la = { n, start, at: p.pos, buf: p.buf };
+      this.render();
+    }
+    metaKey(p, code) {
+      const b = p.buf, i = p.pos;
+      const fwdEnd = () => { const m = /^[^A-Za-z0-9]*[A-Za-z0-9]+/.exec(b.slice(i)); return m ? i + m[0].length : b.length; };
+      const backStart = () => { const m = /[A-Za-z0-9]+[^A-Za-z0-9]*$/.exec(b.slice(0, i)); return m ? m.index : 0; };
+      if (code === 'KeyB') p.pos = backStart();
+      else if (code === 'KeyF') p.pos = fwdEnd();
+      else if (code === 'KeyD') { const e2 = fwdEnd(); if (e2 > i) this.kill = b.slice(i, e2); p.buf = b.slice(0, i) + b.slice(e2); }
+      else if (code === 'Backspace') { const s2 = backStart(); if (s2 < i) this.kill = b.slice(s2, i); p.buf = b.slice(0, s2) + b.slice(i); p.pos = s2; }
+      else if (code === 'KeyU' || code === 'KeyL' || code === 'KeyC') {
+        const e2 = fwdEnd(); const seg = b.slice(i, e2);
+        const out = code === 'KeyU' ? seg.toUpperCase() : code === 'KeyL' ? seg.toLowerCase() : seg.replace(/[A-Za-z0-9]/, (c) => c.toUpperCase()).replace(/([A-Za-z0-9])([A-Za-z0-9]*)$/, (m0, a, r) => a + r.toLowerCase());
+        p.buf = b.slice(0, i) + out + b.slice(e2); p.pos = e2;
+      }
+      this.render();
     }
     histMove(d) {
       const p = this.pending; if (!p.hist) return;
@@ -14962,7 +15279,7 @@ return Object.assign(RHSIM_API, { CMDS, BUILTINS, SIMHOOKS });
       let common = items[0];
       for (const it of items) { let j = 0; while (j < common.length && j < it.length && common[j] === it[j]) j++; common = common.slice(0, j); }
       if (common.length > r.word.length) {
-        const add = common.slice(r.word.length) + (items.length === 1 && !common.endsWith('/') ? ' ' : '');
+        const add = common.slice(r.word.length) + (items.length === 1 && !common.endsWith('/') && !common.endsWith('=') ? ' ' : '');
         p.buf = p.buf.slice(0, p.pos) + add + p.buf.slice(p.pos); p.pos += add.length; p.tabs = 0; this.render(); return;
       }
       if (items.length === 1) return;
@@ -14974,11 +15291,90 @@ return Object.assign(RHSIM_API, { CMDS, BUILTINS, SIMHOOKS });
       }
     }
     edit(path, content, mode, opts) { return openEditor(this, path, content, mode, opts || {}); }
+    rows() { const lh = parseFloat(getComputedStyle(this.scroll).lineHeight) || 19; return Math.max(5, Math.floor(this.scroll.clientHeight / lh) - 1); }
+    // less-style pager: man, less, more, and long systemctl/journalctl output.
+    page(text, o) {
+      o = o || {};
+      return new Promise((resolve) => {
+        const lines = String(text).replace(/\n$/, '').split('\n');
+        const ov = this.overlay; ov.hidden = false;
+        ov.innerHTML = '<pre class="pg-pre"></pre><div class="pg-status"><span class="pg-msg"></span><input class="ed-in pg-q" hidden spellcheck="false" autocapitalize="off" autocomplete="off"></div><textarea class="vt-input pg-in" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea>';
+        const pre = ov.querySelector('.pg-pre'), msg = ov.querySelector('.pg-msg'), q = ov.querySelector('.pg-q'), inp = ov.querySelector('.pg-in');
+        let top = 0, pat = null, dir = 1, note = '', done = false, first = true;
+        const rows = () => { const lh = parseFloat(getComputedStyle(pre).lineHeight) || 19; return Math.max(3, Math.floor(pre.clientHeight / lh)); };
+        const maxTop = () => Math.max(0, lines.length - rows());
+        const hl = (l) => { let h = ansiHtml(l, {}); if (!pat) return h; try { const re = new RegExp(pat.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'); return esc(l.replace(/\x1b\[[\d;]*m/g, '')).replace(re, (m) => `<span class="a-rev">${m}</span>`); } catch (e) { return h; } };
+        const draw = () => {
+          top = Math.max(0, Math.min(top, maxTop()));
+          const r = rows();
+          pre.innerHTML = lines.slice(top, top + r).map(hl).join('\n');
+          const atEnd = top + r >= lines.length;
+          let st;
+          if (note) st = note;
+          else if (o.more) st = atEnd ? '' : `--More--(${Math.floor(((top + r) * 100) / lines.length)}%)`;
+          else if (atEnd) st = '(END)';
+          else if (o.man) st = ` Manual page ${o.man} line ${top + 1} (press h for help or q to quit)`;
+          else if (first && o.name) st = o.name;
+          else st = ':';
+          msg.textContent = st; msg.classList.toggle('pg-rev', !!st && st !== ':' );
+          note = ''; first = false;
+          if (o.more && atEnd && top > 0) close();
+        };
+        const close = () => {
+          if (done) return; done = true;
+          const r = rows(); const shown = lines.slice(top, top + r);
+          ov.hidden = true; ov.innerHTML = ''; this.editor = null;
+          if (o.keep) this.write(shown.join('\n') + '\n');
+          this.focus(); resolve();
+        };
+        const find = (d) => {
+          if (!pat) { note = 'No previous regular expression'; draw(); return; }
+          const re = new RegExp(pat.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+          for (let i = top + d; i >= 0 && i < lines.length; i += d) if (re.test(lines[i].replace(/\x1b\[[\d;]*m/g, ''))) { top = i; draw(); return; }
+          note = 'Pattern not found  (press RETURN)'; draw();
+        };
+        const ask = (ch) => {
+          msg.textContent = ch; q.hidden = false; q.value = ''; q.focus();
+          q.onkeydown = (ev) => {
+            ev.stopPropagation();
+            if (ev.key === 'Enter') { ev.preventDefault(); const v = q.value; q.hidden = true; inp.focus(); if (v) pat = v; dir = ch === '/' ? 1 : -1; find(dir); }
+            else if (ev.key === 'Escape' || (ev.key === 'Backspace' && !q.value)) { ev.preventDefault(); q.hidden = true; inp.focus(); draw(); }
+          };
+        };
+        const key = (k, ctrl) => {
+          const r = rows();
+          if (ctrl) k = '^' + k.toLowerCase();
+          switch (k) {
+            case 'q': case 'Q': case 'ZZ': close(); return;
+            case ' ': case 'f': case '^f': case '^v': case 'PageDown': case 'z': if (o.more && top + r >= lines.length) { close(); return; } top += r; break;
+            case 'b': case '^b': case 'PageUp': case 'w': top -= r; break;
+            case 'j': case 'e': case 'Enter': case 'ArrowDown': case '^n': case '^e': case '^j': if (o.more && top + r >= lines.length) { close(); return; } top += 1; break;
+            case 'k': case 'y': case 'ArrowUp': case '^p': case '^y': case '^k': top -= 1; break;
+            case 'd': case '^d': top += Math.floor(r / 2); break;
+            case 'u': case '^u': top -= Math.floor(r / 2); break;
+            case 'g': case '<': case 'Home': top = 0; break;
+            case 'G': case '>': case 'End': top = maxTop(); break;
+            case '/': case '?': ask(k); return;
+            case 'n': find(dir); return;
+            case 'N': find(-dir); return;
+            case '=': case '^g': note = `${o.name || 'Standard input'} lines ${top + 1}-${Math.min(lines.length, top + r)}/${lines.length} ${Math.floor((Math.min(lines.length, top + r) * 100) / lines.length)}%`; break;
+            case 'h': case 'H': note = 'SUMMARY: q quit · SPACE/f forward · b back · j/k line · d/u half page · g/G top/end · /pattern search · n/N next/prev'; break;
+            default: return;
+          }
+          draw();
+        };
+        inp.addEventListener('keydown', (e) => { if (e.metaKey || e.key === 'Unidentified' || e.key === 'Process') return; if (e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt') return; e.preventDefault(); key(e.key, e.ctrlKey && e.key.length === 1); });
+        inp.addEventListener('input', () => { const v = inp.value; inp.value = ''; for (const ch of v) { if (done) break; key(ch === '\n' ? 'Enter' : ch, false); } });
+        this.editor = { focus: () => (q.hidden ? inp : q).focus(), close: () => close() };
+        setTimeout(() => { inp.focus(); draw(); }, 0);
+      });
+    }
   }
 
   // ---------------- Editors (vi, nano, GRUB entry) ----------------
   function openEditor(term, path, content, mode, opts) {
     return new Promise((resolve) => {
+      if (mode !== 'nano' && mode !== 'grub') { openVi(term, path, content, opts, resolve); return; }
       const ov = term.overlay;
       ov.hidden = false;
       const name = path || '[No Name]';
@@ -15048,186 +15444,1218 @@ return Object.assign(RHSIM_API, { CMDS, BUILTINS, SIMHOOKS });
         });
         return;
       }
-      // ---- vi ----
-      let vmode = 'normal';
-      let cmdbuf = '';
-      let count = '';
-      let pendingOp = '';
-      let yank = { text: '', line: false };
-      const undo = [];
-      const redo = [];
-      let lastSearch = '';
-      const snap = () => { undo.push({ v: ta.value, p: ta.selectionStart }); if (undo.length > 200) undo.shift(); redo.length = 0; };
-      const pos = () => ta.selectionStart;
-      const setPos = (p) => { p = Math.max(0, Math.min(ta.value.length, p)); ta.setSelectionRange(p, p); keepVisible(); };
-      const lineStart = (p) => ta.value.lastIndexOf('\n', p - 1) + 1;
-      const lineEnd = (p) => { const i = ta.value.indexOf('\n', p); return i < 0 ? ta.value.length : i; };
-      const lineNo = (p) => ta.value.slice(0, p).split('\n').length;
-      const lineCount = () => ta.value.split('\n').length - (ta.value.endsWith('\n') ? 1 : 0) || 1;
-      const startOfLine = (n) => { let p = 0; for (let i = 1; i < n; i++) { const j = ta.value.indexOf('\n', p); if (j < 0) break; p = j + 1; } return p; };
-      const keepVisible = () => {
-        const lh = parseFloat(getComputedStyle(ta).lineHeight) || 18;
-        const y = (lineNo(pos()) - 1) * lh;
-        if (y < ta.scrollTop) ta.scrollTop = y; else if (y + lh * 2 > ta.scrollTop + ta.clientHeight) ta.scrollTop = y - ta.clientHeight + lh * 2;
-      };
-      const modeLine = () => { if (vmode === 'insert') say('-- INSERT --'); else if (vmode === 'replace') say('-- REPLACE --'); };
-      const fileInfo = () => `"${name}"${opts.isNew && written == null ? ' [New]' : ''} ${lineCount()}L, ${ta.value.length}B`;
-      say(opts.isNew ? `"${name}" [New]` : fileInfo());
-      const setMode = (m) => { vmode = m; ta.classList.toggle('ins', m === 'insert'); modeLine(); if (m === 'normal' && status.textContent.startsWith('--')) say(''); };
-      const delRange = (a, b, asLine) => { yank = { text: ta.value.slice(a, b), line: !!asLine }; ta.setRangeText('', a, b, 'start'); };
-      const wordFwd = (p) => { const v = ta.value; const m = /^(\w+|[^\w\s]+)?\s*/.exec(v.slice(p)); return p + Math.max(1, m[0].length); };
-      const wordBack = (p) => { const v = ta.value.slice(0, p); const m = /(\w+|[^\w\s]+)\s*$/.exec(v); return m ? m.index : 0; };
-      const wordEnd = (p) => { const v = ta.value; const m = /^\s*(\w+|[^\w\s]+)/.exec(v.slice(p + 1)); return m ? p + m[0].length : p; };
-      const runEx = (c) => {
-        c = c.trim();
-        let m;
-        if (/^\d+$/.test(c)) { setPos(startOfLine(+c)); return; }
-        if (c === '$') { setPos(startOfLine(lineCount())); return; }
-        if ((m = /^(%|\d+(?:,\d+)?)?s(.)(.*?)\2(.*?)(?:\2([gi]*))?$/.exec(c))) {
-          snap();
-          const [, range, , pat, rep, fl] = m;
-          let re; try { re = new RegExp(pat.replace(/\\</g, '\\b').replace(/\\>/g, '\\b').replace(/\\\(/g, '(').replace(/\\\)/g, ')'), (fl || '').includes('g') ? 'g' : ''); } catch (e) { say('E486: Pattern not found: ' + pat, 'err'); return; }
-          const lines = ta.value.split('\n');
-          let a = lineNo(pos()) - 1, b = a;
-          if (range === '%') { a = 0; b = lines.length - 1; } else if (range) { const [x, y] = range.split(',').map(Number); a = x - 1; b = (y || x) - 1; }
-          let n = 0;
-          for (let i = a; i <= b && i < lines.length; i++) { const r = lines[i].replace(re, rep.replace(/\\\//g, '/').replace(/&/g, '$&').replace(/\\(\d)/g, '$$$1')); if (r !== lines[i]) { n++; lines[i] = r; } }
-          if (!n) { undo.pop(); say('E486: Pattern not found: ' + pat, 'err'); return; }
-          const p = pos(); ta.value = lines.join('\n'); setPos(Math.min(p, ta.value.length)); say(n > 1 ? `${n} substitutions on ${n} lines` : ''); return;
-        }
-        if ((m = /^(\d+|\.)?,?(\d+|\$)?d$/.exec(c)) && c !== 'd' || c === 'd') { const ln = lineNo(pos()); const s = startOfLine(ln); let e = lineEnd(s); e = e < ta.value.length ? e + 1 : e; snap(); delRange(s, e, true); return; }
-        if (/^set\b/.test(c)) { say(''); return; }
-        const bang = c.endsWith('!');
-        const base = c.replace(/!$/, '');
-        if (base === 'w' || base === 'wq' || base === 'x' || base === 'wq' || base === 'up' || base === 'update') {
-          if (opts.readonly && !bang) { say("E45: 'readonly' option is set (add ! to override)", 'err'); return; }
-          if (!(base === 'x' && ta.value === saved && written != null)) { const err = write(); if (err) { say(err, 'err'); return; } say(`${fileInfo()} written`); }
-          if (base !== 'w' && base !== 'up' && base !== 'update') ed.close(finalVal());
-          return;
-        }
-        if ((m = /^w\s+(\S+)$/.exec(c))) { if (opts.saveAs) { const err = opts.saveAs(m[1], ta.value); say(err ? `E212: Can't open file for writing` : `"${m[1]}" written`, err ? 'err' : ''); } return; }
-        if (base === 'q' || base === 'quit') { if (!bang && ta.value !== saved) { say('E37: No write since last change (add ! to override)', 'err'); return; } ed.close(finalVal()); return; }
-        if (base === 'qa' || base === 'wqa' || base === 'xa') { if (base !== 'qa') { const err = write(); if (err) { say(err, 'err'); return; } } else if (!bang && ta.value !== saved) { say('E37: No write since last change (add ! to override)', 'err'); return; } ed.close(finalVal()); return; }
-        if (c === 'e!') { ta.value = saved; setPos(0); return; }
-        if (c === 'noh' || c === 'nohlsearch') { say(''); return; }
-        if (c === 'help' || c === 'h') { say('i insert · Esc normal · :w save · :q quit · :wq save and quit · :q! quit without saving · dd delete line · u undo · /text search'); return; }
-        say(`E492: Not an editor command: ${c}`, 'err');
-      };
-      const search = (q, back) => {
-        if (!q) return;
-        lastSearch = q;
-        let re; try { re = new RegExp(q, 'g'); } catch (e) { re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'); }
-        const v = ta.value; const p = pos();
-        const hits = []; let m; while ((m = re.exec(v))) { hits.push(m.index); if (!m[0].length) re.lastIndex++; }
-        if (!hits.length) { say(`E486: Pattern not found: ${q}`, 'err'); return; }
-        let h = back ? hits.filter((x) => x < p).pop() : hits.find((x) => x > p);
-        if (h == null) { h = back ? hits[hits.length - 1] : hits[0]; say(back ? 'search hit TOP, continuing at BOTTOM' : 'search hit BOTTOM, continuing at TOP'); } else say((back ? '?' : '/') + q);
-        setPos(h);
-      };
-      ta.addEventListener('beforeinput', (e) => {
-        if (vmode === 'insert') return;
-        e.preventDefault();
-        const data = e.data || '';
-        for (let i = 0; i < data.length; i++) {
-          if (vmode === 'insert') { ta.setRangeText(data.slice(i), pos(), ta.selectionEnd, 'end'); break; }
-          if (vmode === 'cmd' || vmode === 'search') { const inp = status.querySelector('input'); if (inp) inp.value += data.slice(i); break; }
-          viKey({ key: data[i], ctrlKey: false, metaKey: false, altKey: false, preventDefault() {} });
-        }
-      });
-      ta.addEventListener('paste', (e) => { if (vmode !== 'insert') e.preventDefault(); else snap(); });
-      const viKey = (e) => {
-        const k = e.key;
-        if (vmode === 'cmd' || vmode === 'search') return; // handled by the command input
-        if (vmode === 'insert') {
-          if (k === 'Escape' || (e.ctrlKey && (k === '[' || k === 'c'))) { e.preventDefault(); setMode('normal'); const p = pos(); if (p > lineStart(p)) setPos(p - 1); return; }
-          if (k === 'Tab') { e.preventDefault(); ta.setRangeText('\t', pos(), ta.selectionEnd, 'end'); }
-          return;
-        }
-        if (e.metaKey) return;
-        e.preventDefault();
-        if (k === 'Shift' || k === 'Control' || k === 'Alt') return;
-        const v = ta.value; const p = pos();
-        const n = Math.max(1, parseInt(count || '1', 10));
-        if (/^[1-9]$/.test(k) || (k === '0' && count)) { count += k; return; }
-        const op = pendingOp;
-        if (op) {
-          pendingOp = ''; count = '';
-          if (op === 'r') { if (k.length === 1 && p < lineEnd(p)) { snap(); ta.setRangeText(k, p, p + 1, 'start'); setPos(p); } return; }
-          if (op === 'g') { if (k === 'g') setPos(0); return; }
-          if (op === 'Z') { if (k === 'Z') runEx('x'); else if (k === 'Q') runEx('q!'); return; }
-          const ls = lineStart(p);
-          if (k === op && 'dyc'.includes(k)) {
-            let e2 = ls; for (let i = 0; i < n; i++) { e2 = lineEnd(e2); if (e2 < v.length) e2++; }
-            if (op === 'y') { yank = { text: v.slice(ls, e2), line: true }; say(n > 1 ? `${n} lines yanked` : ''); return; }
-            snap();
-            if (op === 'd') { delRange(ls, e2, true); setPos(Math.min(lineStart(Math.min(ls, ta.value.length)), ta.value.length)); if (!yank.text.endsWith('\n')) yank.text += '\n'; return; }
-            yank = { text: v.slice(ls, lineEnd(ls)) + '\n', line: true }; ta.setRangeText('', ls, lineEnd(ls), 'start'); setMode('insert'); return;
-          }
-          let to = null;
-          if (k === 'w') { to = p; for (let i = 0; i < n; i++) to = wordFwd(to); if (op === 'c') { const m = /^\w+|^[^\w\s]+/.exec(v.slice(p)); to = p + (m ? m[0].length : 1); } to = Math.min(to, lineEnd(p) + (op === 'd' && lineEnd(p) === p ? 1 : 0)); }
-          else if (k === 'e') to = wordEnd(p) + 1;
-          else if (k === 'b') to = wordBack(p);
-          else if (k === '$') to = lineEnd(p);
-          else if (k === '0' || k === '^') to = ls;
-          if (to == null) return;
-          const a = Math.min(p, to), b = Math.max(p, to);
-          if (op === 'y') { yank = { text: v.slice(a, b), line: false }; return; }
-          snap(); delRange(a, b); setPos(a); if (op === 'c') setMode('insert');
-          return;
-        }
-        count = '';
-        const ls = lineStart(p), le = lineEnd(p);
-        switch (k) {
-          case 'h': case 'ArrowLeft': case 'Backspace': setPos(Math.max(ls, p - n)); break;
-          case 'l': case 'ArrowRight': case ' ': setPos(Math.min(Math.max(ls, le - 1), p + n)); break;
-          case 'j': case 'ArrowDown': case 'Enter': { const col = p - ls; let s = ls; for (let i = 0; i < n; i++) { const e2 = lineEnd(s); if (e2 >= v.length) break; s = e2 + 1; } setPos(Math.min(s + col, Math.max(s, lineEnd(s) - 1))); break; }
-          case 'k': case 'ArrowUp': { const col = p - ls; let s = ls; for (let i = 0; i < n && s > 0; i++) s = lineStart(s - 1); setPos(Math.min(s + col, Math.max(s, lineEnd(s) - 1))); break; }
-          case 'w': { let t = p; for (let i = 0; i < n; i++) t = wordFwd(t); setPos(Math.min(t, v.length)); break; }
-          case 'b': { let t = p; for (let i = 0; i < n; i++) t = wordBack(t); setPos(t); break; }
-          case 'e': setPos(wordEnd(p)); break;
-          case '0': case 'Home': setPos(ls); break;
-          case '^': setPos(ls + (/^\s*/.exec(v.slice(ls, le))[0].length)); break;
-          case '$': case 'End': setPos(Math.max(ls, le - 1)); break;
-          case 'G': setPos(count ? startOfLine(n) : lineStart(v.endsWith('\n') ? v.length - 1 : v.length)); break;
-          case 'g': case 'd': case 'y': case 'c': case 'r': case 'Z': pendingOp = k; break;
-          case 'x': if (p < le) { snap(); delRange(p, Math.min(le, p + n)); setPos(Math.min(p, Math.max(ls, lineEnd(p) - 1))); } break;
-          case 'X': if (p > ls) { snap(); delRange(Math.max(ls, p - n), p); setPos(Math.max(ls, p - n)); } break;
-          case 'D': snap(); delRange(p, le); setPos(Math.max(ls, p - 1)); break;
-          case 'C': snap(); delRange(p, le); setMode('insert'); break;
-          case 's': snap(); if (p < le) delRange(p, p + 1); setMode('insert'); break;
-          case 'S': snap(); delRange(ls, le); setMode('insert'); break;
-          case 'J': if (le < v.length) { snap(); const m = /^\s*/.exec(v.slice(le + 1)); ta.setRangeText(' ', le, le + 1 + m[0].length, 'start'); setPos(le); } break;
-          case 'p': case 'P': if (yank.text) { snap(); if (yank.line) { let at = k === 'p' ? (le < v.length ? le + 1 : le) : ls; let t = yank.text; if (k === 'p' && le >= v.length) t = '\n' + t.replace(/\n$/, ''); ta.setRangeText(t, at, at, 'start'); setPos(k === 'p' && le >= v.length ? at + 1 : at); } else { const at = k === 'p' && p < le ? p + 1 : p; ta.setRangeText(yank.text, at, at, 'start'); setPos(at + yank.text.length - 1); } } break;
-          case 'i': snap(); setMode('insert'); break;
-          case 'a': snap(); setMode('insert'); setPos(Math.min(le, p + 1)); break;
-          case 'I': snap(); setMode('insert'); setPos(ls + (/^\s*/.exec(v.slice(ls, le))[0].length)); break;
-          case 'A': snap(); setMode('insert'); setPos(le); break;
-          case 'o': snap(); ta.setRangeText('\n', le, le, 'end'); setMode('insert'); break;
-          case 'O': snap(); ta.setRangeText('\n', ls, ls, 'start'); setPos(ls); setMode('insert'); break;
-          case 'u': if (undo.length) { const u = undo.pop(); redo.push({ v: ta.value, p }); ta.value = u.v; setPos(Math.min(u.p, ta.value.length)); say(''); } else say('Already at oldest change'); break;
-          case 'n': search(lastSearch, false); break;
-          case 'N': search(lastSearch, true); break;
-          case 'Escape': say(''); break;
-          case ':': case '/': case '?': {
-            const kind = k;
-            vmode = k === ':' ? 'cmd' : 'search';
-            status.innerHTML = `<span class="ed-q">${esc(kind)}</span><input class="ed-in">`;
-            const inp = status.querySelector('input'); inp.focus();
-            inp.addEventListener('keydown', (ev) => {
-              if (ev.key === 'Enter') { ev.preventDefault(); const val = inp.value; vmode = 'normal'; say(''); ta.focus(); if (kind === ':') runEx(val); else search(val, kind === '?'); }
-              else if (ev.key === 'Escape' || (ev.key === 'Backspace' && !inp.value)) { ev.preventDefault(); vmode = 'normal'; say(''); ta.focus(); }
-            });
-            break;
-          }
-          default:
-            if (e.ctrlKey && (k === 'r' || k === 'R')) { if (redo.length) { const r = redo.pop(); undo.push({ v: ta.value, p }); ta.value = r.v; setPos(Math.min(r.p, ta.value.length)); } }
-            else if (e.ctrlKey && (k === 'd' || k === 'f')) { for (let i = 0; i < 15; i++) { const e2 = lineEnd(pos()); if (e2 >= ta.value.length) break; setPos(e2 + 1); } }
-            else if (e.ctrlKey && (k === 'u' || k === 'b')) { for (let i = 0; i < 15; i++) { const s = lineStart(pos()); if (!s) break; setPos(lineStart(s - 1)); } }
-        }
-        modeLine();
-      };
-      ta.addEventListener('keydown', (e) => { if (e.key === 'Unidentified' || e.key === 'Process') return; viKey(e); });
     });
+  }
+
+  // ---------------- vim ----------------
+  // A vim for the browser lab: normal, insert, replace, visual (v, V, Ctrl-V) and command-line modes,
+  // counts, operators with motions and text objects, registers, marks, dot repeat, undo/redo and the
+  // Ex commands used when editing config files.
+  function openVi(term, path, content, opts, resolve) {
+    const ov = term.overlay;
+    ov.hidden = false;
+    const name = path || '[No Name]';
+    ov.innerHTML = '<div class="ed-body"><div class="ed-gut" hidden></div><div class="ed-wrap"><div class="ed-layer"><div class="ed-layer-in"></div></div><textarea class="ed-ta vi" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea></div></div><div class="ed-status vi"><span class="ed-msg"></span><span class="ed-show"></span><span class="ed-ruler"></span></div>';
+    const ta = ov.querySelector('.ed-ta');
+    const gut = ov.querySelector('.ed-gut');
+    const layer = ov.querySelector('.ed-layer-in');
+    const msgEl = ov.querySelector('.ed-msg');
+    const showEl = ov.querySelector('.ed-show');
+    const rulerEl = ov.querySelector('.ed-ruler');
+    ta.value = content;
+    let saved = content;
+    let written = null;
+    let closed = false;
+    const set = { nu: false, rnu: false, ic: false, scs: false, sw: 8, ts: 8, et: false, ai: false, list: false, hls: true, ws: true, paste: false };
+    let mode = 'normal'; // normal insert replace visual vline vblock
+    let cur = 0;
+    let anc = 0;
+    let want = null;
+    let blockDollar = false;
+    let kb = [];
+    let cmdInput = null;
+    const regs = {};
+    const marks = {};
+    const undo = [];
+    const redo = [];
+    let seq = 0;
+    let replaying = false;
+    let lastChange = null;
+    let pending = null; // change being recorded while in insert mode
+    let insV0 = '';
+    let insCount = 1;
+    let insNewline = false;
+    let insReplace = false;
+    let blockIns = null;
+    let lastFind = null;
+    let lastSearch = '';
+    let lastDir = 1;
+    let lastSub = null;
+    let lastVis = null;
+    let lastIns = null;
+    const cmdHist = { ':': [], '/': [] };
+
+    const ed = {
+      focus: () => { if (cmdInput) cmdInput.focus(); else ta.focus(); },
+      close: (val) => { if (closed) return; closed = true; ov.hidden = true; ov.innerHTML = ''; term.editor = null; term.focus(); resolve(val); },
+    };
+    term.editor = ed;
+
+    // ---- text helpers ----
+    const V = () => ta.value;
+    const ls = (p) => (p <= 0 ? 0 : V().lastIndexOf('\n', p - 1) + 1);
+    const le = (p) => { const i = V().indexOf('\n', p); return i < 0 ? V().length : i; };
+    const lineOf = (p) => { const v = V(); let n = 1; for (let i = v.indexOf('\n'); i >= 0 && i < p; i = v.indexOf('\n', i + 1)) n++; return n; };
+    const nLines = () => { const v = V(); if (!v) return 1; let n = 1; for (let i = v.indexOf('\n'); i >= 0; i = v.indexOf('\n', i + 1)) n++; return v.endsWith('\n') ? n - 1 : n; };
+    const sol = (n) => { const v = V(); let p = 0; for (let i = 1; i < n; i++) { const j = v.indexOf('\n', p); if (j < 0) break; p = j + 1; } return p; };
+    const lineText = (L) => { const a = sol(L); return V().slice(a, le(a)); };
+    const fnb = (p) => { const s = ls(p); return s + /^[ \t]*/.exec(V().slice(s, le(s)))[0].length; };
+    const clampN = (p) => { p = Math.max(0, Math.min(p, V().length)); const s = ls(p), e = le(s); return Math.max(s, Math.min(p, e > s ? e - 1 : s)); };
+    const vcol = (s, i) => { let c = 0; for (let k = 0; k < i && k < s.length; k++) c = s[k] === '\t' ? (Math.floor(c / set.ts) + 1) * set.ts : c + 1; return c; };
+    const idxAt = (s, vc) => { let c = 0; for (let k = 0; k < s.length; k++) { const n = s[k] === '\t' ? (Math.floor(c / set.ts) + 1) * set.ts : c + 1; if (n > vc) return k; c = n; } return s.length; };
+    const colOf = (p) => { const s = ls(p); return vcol(V().slice(s, le(s)), p - s); };
+    const replace = (a, b, s) => { ta.setRangeText(s, a, b, 'start'); };
+    const isVis = () => mode === 'visual' || mode === 'vline' || mode === 'vblock';
+    const bytes = (s) => (window.TextEncoder ? new TextEncoder().encode(s).length : s.length);
+    const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+    // ---- screen ----
+    let cw = 0;
+    const metrics = () => {
+      const cs = getComputedStyle(ta);
+      if (!cw) { const sp = document.createElement('span'); sp.style.cssText = 'position:absolute;visibility:hidden;white-space:pre'; sp.style.fontFamily = cs.fontFamily; sp.style.fontSize = cs.fontSize; sp.textContent = 'x'.repeat(100); ov.appendChild(sp); cw = sp.getBoundingClientRect().width / 100 || 8.1; sp.remove(); }
+      return { lh: parseFloat(cs.lineHeight) || 19.5, pt: parseFloat(cs.paddingTop) || 0, pl: parseFloat(cs.paddingLeft) || 0, cw };
+    };
+    const visLines = () => Math.max(1, Math.floor(ta.clientHeight / metrics().lh) - 1);
+    const topLine = () => Math.floor(ta.scrollTop / metrics().lh) + 1;
+    const say = (s, err) => { if (cmdInput) return; msgEl.textContent = s || ''; msgEl.classList.toggle('err', !!err); };
+    const modeName = () => ({ insert: blockIns ? '-- INSERT --' : '-- INSERT --', replace: '-- REPLACE --', visual: '-- VISUAL --', vline: '-- VISUAL LINE --', vblock: '-- VISUAL BLOCK --' }[mode] || '');
+    const showMode = () => { if (!cmdInput) { msgEl.classList.remove('err'); msgEl.textContent = modeName(); } };
+    const blockBox = () => {
+      const la = lineOf(anc), lc = lineOf(cur);
+      const ca = colOf(anc), cc = colOf(cur);
+      const wa = V()[anc] === '\t' ? vcol(lineText(la), anc - ls(anc) + 1) - 1 : ca;
+      const wc = V()[cur] === '\t' ? vcol(lineText(lc), cur - ls(cur) + 1) - 1 : cc;
+      return { l1: Math.min(la, lc), l2: Math.max(la, lc), c1: Math.min(ca, cc), c2: Math.max(wa, wc), dollar: blockDollar };
+    };
+    const paintLayer = () => {
+      const m = metrics();
+      const n = nLines();
+      const top = Math.floor(ta.scrollTop / m.lh);
+      const rows = Math.ceil(ta.clientHeight / m.lh) + 1;
+      let html = '';
+      for (let L = Math.max(n, top); L < top + rows; L++) html += `<div class="tl" style="top:${m.pt + L * m.lh}px;left:${m.pl}px">~</div>`;
+      if (mode === 'vblock') {
+        const b = blockBox();
+        for (let L = b.l1; L <= b.l2; L++) {
+          const t = lineText(L); const end = vcol(t, t.length);
+          const r = b.dollar ? end : Math.min(end, b.c2 + 1);
+          if (r <= b.c1 && !(t.length === 0 && L === lineOf(cur))) continue;
+          html += `<div class="blk" style="top:${m.pt + (L - 1) * m.lh}px;left:${m.pl + b.c1 * m.cw}px;width:${Math.max(r - b.c1, 1) * m.cw}px;height:${m.lh}px"></div>`;
+        }
+      }
+      layer.style.transform = `translate(${-ta.scrollLeft}px,${-ta.scrollTop}px)`;
+      layer.innerHTML = html;
+    };
+    const paintGutter = () => {
+      const on = set.nu || set.rnu;
+      gut.hidden = !on;
+      if (!on) return;
+      const n = nLines(); const w = Math.max(3, String(n).length); const cl = lineOf(cur);
+      let s = '';
+      for (let L = 1; L <= n; L++) { const num = set.rnu && L !== cl ? Math.abs(L - cl) : (set.rnu && !set.nu ? 0 : L); s += (set.rnu && set.nu && L === cl ? String(num).padEnd(w) : String(num).padStart(w)) + '\n'; }
+      gut.textContent = s + '\n'.repeat(60);
+      gut.scrollTop = ta.scrollTop;
+    };
+    const ruler = () => {
+      const p = mode === 'insert' || mode === 'replace' ? ta.selectionStart : cur;
+      const L = lineOf(p); const s = ls(p); const t = V().slice(s, le(s)); const i = p - s;
+      let col;
+      if (!t.length) col = '0-1';
+      else {
+        const b = bytes(t.slice(0, i)) + 1;
+        const vc = (mode === 'normal' || isVis()) && t[i] === '\t' ? vcol(t, i + 1) : vcol(t, i) + 1;
+        col = b === vc ? String(b) : `${b}-${vc}`;
+      }
+      const n = nLines(); const vis = visLines() + 1; const top = topLine();
+      const where = n <= vis ? 'All' : top <= 1 ? 'Top' : top + vis > n ? 'Bot' : Math.floor(((top - 1) * 100) / (n - vis)) + '%';
+      let sel = '';
+      if (isVis()) {
+        if (mode === 'vline') sel = String(Math.abs(lineOf(cur) - lineOf(anc)) + 1);
+        else if (mode === 'vblock') { const b = blockBox(); sel = `${b.l2 - b.l1 + 1}x${(b.dollar ? 1 : b.c2 - b.c1 + 1)}`; }
+        else { const ln = Math.abs(lineOf(cur) - lineOf(anc)) + 1; sel = ln > 1 ? String(ln) : String(Math.abs(cur - anc) + 1); }
+      }
+      showEl.textContent = kb.length ? kb.join('') : sel;
+      rulerEl.textContent = `${L},${col}`.padEnd(14) + where;
+    };
+    const keepVisible = () => {
+      const m = metrics();
+      const p = mode === 'insert' || mode === 'replace' ? ta.selectionStart : cur;
+      const y = m.pt + (lineOf(p) - 1) * m.lh;
+      if (y - m.pt < ta.scrollTop) ta.scrollTop = y - m.pt;
+      else if (y + m.lh + m.pt > ta.scrollTop + ta.clientHeight) ta.scrollTop = y + m.lh + m.pt - ta.clientHeight;
+      const x = m.pl + colOf(p) * m.cw;
+      if (x - m.pl < ta.scrollLeft) ta.scrollLeft = Math.max(0, x - m.pl - 8 * m.cw);
+      else if (x + 2 * m.cw > ta.scrollLeft + ta.clientWidth) ta.scrollLeft = x + 10 * m.cw - ta.clientWidth;
+    };
+    const render = () => {
+      if (mode === 'visual' || mode === 'vline') {
+        let a = Math.min(anc, cur), b = Math.max(anc, cur);
+        if (mode === 'visual') b = Math.min(V().length, b + 1);
+        else { a = ls(a); b = le(b); if (b < V().length) b++; }
+        ta.setSelectionRange(a, b, cur < anc ? 'backward' : 'forward');
+      } else if (mode === 'vblock' || mode === 'normal') ta.setSelectionRange(cur, cur);
+      ta.classList.toggle('ins', mode === 'insert' || mode === 'replace');
+      ta.classList.toggle('vis', mode === 'vblock');
+      keepVisible(); paintLayer(); paintGutter(); ruler();
+    };
+
+    // ---- registers, undo ----
+    const setReg = (r, text, type, rows, yank) => {
+      if (r === '_') return;
+      const val = { text, type, rows };
+      if (r && /^[a-z0-9"-]$/.test(r)) regs[r] = val;
+      else if (r && /^[A-Z]$/.test(r)) { const o = regs[r.toLowerCase()]; regs[r.toLowerCase()] = o ? { text: o.type === 'l' || type === 'l' ? o.text.replace(/\n?$/, '\n') + text : o.text + text, type: o.type === 'l' || type === 'l' ? 'l' : 'c' } : val; }
+      if (yank && !r) regs['0'] = val;
+      else if (!yank && !r) { if (type === 'l' || text.includes('\n')) { for (let i = 9; i > 1; i--) if (regs[String(i - 1)]) regs[String(i)] = regs[String(i - 1)]; regs['1'] = val; } else regs['-'] = val; }
+      regs['"'] = r && /^[A-Z]$/.test(r) ? regs[r.toLowerCase()] : val;
+    };
+    const snap = () => { if (replaying) return; undo.push({ v: V(), p: cur, seq: ++seq }); if (undo.length > 500) undo.shift(); redo.length = 0; };
+    const lineDelta = (before, after) => {
+      const d = after.split('\n').length - before.split('\n').length;
+      return d === 0 ? '1 change' : d === 1 ? '1 more line' : d > 1 ? `${d} more lines` : d === -1 ? '1 line less' : `${-d} fewer lines`;
+    };
+    const firstDiff = (a, b) => { let i = 0; while (i < a.length && i < b.length && a[i] === b[i]) i++; return i; };
+    const doUndo = (n) => {
+      for (let k = 0; k < n; k++) {
+        while (undo.length && undo[undo.length - 1].v === V()) undo.pop();
+        if (!undo.length) { say('Already at oldest change'); return; }
+        const u = undo.pop(); const before = V();
+        redo.push({ v: before, p: cur, seq: u.seq });
+        ta.value = u.v; cur = clampN(firstDiff(before, u.v));
+        say(`${lineDelta(before, u.v)}; before #${u.seq}  0 seconds ago`);
+      }
+    };
+    const doRedo = (n) => {
+      for (let k = 0; k < n; k++) {
+        if (!redo.length) { say('Already at newest change'); return; }
+        const r = redo.pop(); const before = V();
+        undo.push({ v: before, p: cur, seq: r.seq });
+        ta.value = r.v; cur = clampN(firstDiff(before, r.v));
+        say(`${lineDelta(before, r.v)}; after #${r.seq}  0 seconds ago`);
+      }
+    };
+
+    // ---- line operations ----
+    const lineSpan = (l1, l2) => { const v = V(); const a = sol(l1); let b = le(sol(l2)); const nl = b < v.length; if (nl) b++; return { a, b, nl }; };
+    const linesText = (l1, l2) => { const { a, b, nl } = lineSpan(l1, l2); return V().slice(a, b) + (nl ? '' : '\n'); };
+    const delLines = (l1, l2) => { let { a, b, nl } = lineSpan(l1, l2); const text = V().slice(a, b) + (nl ? '' : '\n'); if (!nl && a > 0) a--; replace(a, b, ''); return text; };
+    const putBelow = (L, text) => { const v = V(); const e = le(sol(L)); if (e < v.length) { replace(e + 1, e + 1, text); return e + 1; } replace(e, e, '\n' + text.replace(/\n$/, '')); return e + 1; };
+    const putAbove = (L, text) => { const a = sol(L); if (!V().length) { replace(0, 0, text.replace(/\n$/, '')); return 0; } replace(a, a, text); return a; };
+    const indentOf = (L) => /^[ \t]*/.exec(lineText(L))[0];
+    const shiftLines = (l1, l2, dir, times) => {
+      for (let L = l1; L <= l2; L++) {
+        const t = lineText(L); if (!t.length) continue;
+        const a = sol(L); const ind = indentOf(L); const w = vcol(ind, ind.length);
+        const nw = Math.max(0, dir > 0 ? w + set.sw * times : w - set.sw * times);
+        const ni = set.et ? ' '.repeat(nw) : '\t'.repeat(Math.floor(nw / set.ts)) + ' '.repeat(nw % set.ts);
+        replace(a, a + ind.length, ni);
+      }
+    };
+    const joinLines = (l1, l2, spaces) => {
+      if (l2 <= l1) l2 = l1 + 1;
+      if (l2 > nLines()) return false;
+      let at = 0;
+      for (let k = l1; k < l2; k++) {
+        const v = V(); const e = le(sol(l1)); let j = e + 1;
+        if (spaces) while (v[j] === ' ' || v[j] === '\t') j++;
+        const left = v.slice(ls(e), e);
+        let ins = '';
+        if (spaces && j < v.length && v[j] !== '\n' && v[j] !== ')' && left.length && !/[ \t]$/.test(left)) ins = ' ';
+        replace(e, j, ins); at = e;
+      }
+      cur = clampN(at);
+      return true;
+    };
+    const caseMap = (s, how) => (how === 'u' ? s.toLowerCase() : how === 'U' ? s.toUpperCase() : s.replace(/./g, (ch) => (ch === ch.toUpperCase() ? ch.toLowerCase() : ch.toUpperCase())));
+
+    // ---- words ----
+    const cls = (c, big) => (c === undefined ? -1 : /\s/.test(c) ? 0 : big ? 1 : /[\wÀ-ɏ]/.test(c) ? 2 : 1);
+    const wFwd = (p, big) => {
+      const v = V(); const L = v.length; if (p >= L) return L;
+      let i = p; const c = cls(v[i], big);
+      if (c !== 0) while (i < L && cls(v[i], big) === c) i++;
+      while (i < L && /\s/.test(v[i])) { if (v[i] === '\n' && v[i + 1] === '\n') return i + 1; i++; }
+      return i;
+    };
+    const wBack = (p, big) => {
+      const v = V(); if (p <= 0) return 0;
+      let i = p - 1;
+      while (i > 0 && /\s/.test(v[i])) { if (v[i] === '\n' && v[i - 1] === '\n') return i; i--; }
+      if (/\s/.test(v[i])) return i;
+      const c = cls(v[i], big);
+      while (i > 0 && cls(v[i - 1], big) === c) i--;
+      return i;
+    };
+    const wEnd = (p, big) => {
+      const v = V(); const L = v.length; let i = p + 1;
+      while (i < L && /\s/.test(v[i])) i++;
+      if (i >= L) return Math.max(0, L - 1);
+      const c = cls(v[i], big);
+      while (i + 1 < L && cls(v[i + 1], big) === c) i++;
+      return i;
+    };
+    const wEndBack = (p, big) => {
+      const v = V(); let i = p; const c = cls(v[i], big);
+      if (c > 0) while (i > 0 && cls(v[i], big) === c) i--;
+      while (i > 0 && /\s/.test(v[i])) { if (v[i] === '\n' && v[i - 1] === '\n') return i; i--; }
+      return i;
+    };
+
+    // ---- search ----
+    const vimRe = (pat, o) => {
+      o = o || {};
+      let out = ''; let ic = null; let vm = false;
+      for (let i = 0; i < pat.length; i++) {
+        const ch = pat[i];
+        if (ch === '\\') {
+          const n = pat[++i];
+          if (n === undefined) { out += '\\\\'; break; }
+          if (vm && '()|+?{}<>='.includes(n)) { out += '\\' + n; continue; }
+          if (n === '<' || n === '>') out += '\\b';
+          else if (n === '(') out += '('; else if (n === ')') out += ')'; else if (n === '|') out += '|';
+          else if (n === '+') out += '+'; else if (n === '?' || n === '=') out += '?';
+          else if (n === '{') { const m = /^(-?)(\d*)(,?)(\d*)\\?\}/.exec(pat.slice(i + 1)); if (m) { i += m[0].length; out += (!m[2] && !m[3] && !m[4] ? '*' : `{${m[2] || 0}${m[3]}${m[4]}}`) + (m[1] ? '?' : ''); } else out += '\\{'; }
+          else if (n === 'c') ic = true; else if (n === 'C') ic = false; else if (n === 'v') vm = true; else if (n === 'm' || n === 'M' || n === 'V') vm = false;
+          else if ('sSdDwWaAlLuUxXoOhH'.includes(n)) out += { s: '[ \\t]', S: '[^ \\t\\n]', d: '\\d', D: '[^\\d\\n]', w: '\\w', W: '[^\\w\\n]', a: '[A-Za-z]', A: '[^A-Za-z\\n]', l: '[a-z]', L: '[^a-z\\n]', u: '[A-Z]', U: '[^A-Z\\n]', x: '[0-9A-Fa-f]', X: '[^0-9A-Fa-f\\n]', o: '[0-7]', O: '[^0-7\\n]', h: '[A-Za-z_]', H: '[^A-Za-z_\\n]' }[n];
+          else if (n === 'n') out += '\\n'; else if (n === 't') out += '\\t'; else if (n === 'e') out += '\\x1b';
+          else if (/\d/.test(n)) out += '\\' + n;
+          else if ('.*[]^$~/\\'.includes(n)) out += '\\' + n;
+          else out += n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        } else if (vm) {
+          if (ch === '<' || ch === '>') out += '\\b'; else if (ch === '=') out += '?'; else if (ch === '~') out += '~'; else out += ch;
+        } else if ('()|+?{}'.includes(ch)) out += '\\' + ch;
+        else if (ch === '~') out += '~';
+        else out += ch;
+      }
+      let useIc = ic != null ? ic : o.ic != null ? o.ic : set.ic && !(set.scs && /[A-Z]/.test(pat.replace(/\\./g, '')));
+      try { return new RegExp(out, 'g' + (useIc ? 'i' : '') + 'm'); } catch (e) { return null; }
+    };
+    const findMatch = (pat, from, dir, quiet) => {
+      const re = vimRe(pat);
+      if (!re) { if (!quiet) say(`E486: Pattern not found: ${pat}`, true); return null; }
+      const v = V(); const hits = []; let m;
+      while ((m = re.exec(v))) { hits.push(m.index); if (!m[0].length) re.lastIndex++; if (hits.length > 100000) break; }
+      if (!hits.length) { if (!quiet) say(`E486: Pattern not found: ${pat}`, true); return null; }
+      let h = dir > 0 ? hits.find((x) => x > from) : hits.filter((x) => x < from).pop();
+      let wrapped = false;
+      if (h == null) {
+        if (!set.ws) { if (!quiet) say(`E${dir > 0 ? 385 : 384}: Search hit ${dir > 0 ? 'BOTTOM' : 'TOP'} without match for: ${pat}`, true); return null; }
+        h = dir > 0 ? hits[0] : hits[hits.length - 1]; wrapped = true;
+      }
+      return { to: h, wrapped };
+    };
+    const search = (pat, dir, from) => {
+      if (pat === '' || pat == null) pat = lastSearch;
+      if (!pat) { say('E35: No previous regular expression', true); return null; }
+      lastSearch = pat;
+      const r = findMatch(pat, from == null ? cur : from, dir);
+      if (!r) return null;
+      say(r.wrapped ? (dir > 0 ? 'search hit BOTTOM, continuing at TOP' : 'search hit TOP, continuing at BOTTOM') : (dir > 0 ? '/' : '?') + pat, r.wrapped);
+      return r.to;
+    };
+    const wordAt = (p) => {
+      const v = V(); const e = le(p); let i = p;
+      while (i < e && cls(v[i]) !== 2) i++;
+      if (i >= e) return null;
+      let a = i; while (a > ls(p) && cls(v[a - 1]) === 2) a--;
+      let b = i; while (b < e && cls(v[b]) === 2) b++;
+      return { a, b, w: v.slice(a, b) };
+    };
+
+    // ---- motions ----
+    const markPos = (ch) => { const m = marks[ch]; if (!m) return null; const L = Math.min(m.line, nLines()); const a = sol(L); return { line: L, pos: Math.min(a + m.col, le(a)) }; };
+    const motion = (k, ch, p, n, has, forOp) => {
+      const v = V(); const s = ls(p), e = le(s); const L = lineOf(p); const NL = nLines();
+      const vert = (dl) => {
+        const tl = Math.max(1, Math.min(NL, L + dl));
+        if (want == null) want = colOf(p);
+        const a = sol(tl); const t = lineText(tl);
+        const idx = want === Infinity ? Math.max(0, t.length - 1) : Math.min(idxAt(t, want), Math.max(0, t.length - 1));
+        return { to: a + idx, lw: true, keep: true };
+      };
+      switch (k) {
+        case 'h': case '<Left>': case '<C-h>': return { to: Math.max(s, p - n) };
+        case '<BS>': { if (forOp) return { to: Math.max(s, p - n) }; let q = p; for (let i = 0; i < n && q > 0; i++) q = q > ls(q) ? q - 1 : clampN(q - 1); return { to: q }; }
+        case 'l': case '<Right>': return { to: Math.min(forOp ? e : Math.max(s, e - 1), p + n) };
+        case ' ': { if (forOp) return { to: Math.min(e, p + n) }; let q = p; for (let i = 0; i < n; i++) { if (q + 1 < le(q)) q++; else if (le(q) + 1 < v.length) q = le(q) + 1; } return { to: q }; }
+        case 'j': case '<Down>': case '<C-n>': case '<C-j>': return L + 1 > NL ? null : vert(n);
+        case 'k': case '<Up>': case '<C-p>': return L - 1 < 1 ? null : vert(-n);
+        case '+': case '<CR>': case '<C-m>': return L + 1 > NL ? null : { to: fnb(sol(Math.min(NL, L + n))), lw: true };
+        case '-': return L - 1 < 1 ? null : { to: fnb(sol(Math.max(1, L - n))), lw: true };
+        case '_': return { to: fnb(sol(Math.min(NL, L + n - 1))), lw: true };
+        case '0': case '<Home>': return { to: s };
+        case '^': return { to: fnb(p) };
+        case '$': case '<End>': { const tl = Math.min(NL, L + n - 1); const a = sol(tl); const b = le(a); want = Infinity; return { to: Math.max(a, b - 1), inc: true, keep: true, dollar: true }; }
+        case 'g_': { const tl = Math.min(NL, L + n - 1); const t = lineText(tl); return { to: sol(tl) + Math.max(0, t.replace(/\s+$/, '').length - 1), inc: true }; }
+        case 'w': case 'W': {
+          let q = p, prev = p; for (let i = 0; i < n; i++) { prev = q; q = wFwd(q, k === 'W'); }
+          if (forOp && lineOf(q) > lineOf(prev) && le(prev) > prev) q = le(prev);
+          return { to: Math.min(q, v.length) };
+        }
+        case 'b': case 'B': { let q = p; for (let i = 0; i < n; i++) q = wBack(q, k === 'B'); return { to: q }; }
+        case 'e': case 'E': { let q = p; for (let i = 0; i < n; i++) q = wEnd(q, k === 'E'); return { to: q, inc: true }; }
+        case 'ge': case 'gE': { let q = p; for (let i = 0; i < n; i++) q = wEndBack(q, k === 'gE'); return { to: q, inc: true }; }
+        case 'G': return { to: fnb(sol(has ? Math.min(n, NL) : NL)), lw: true };
+        case 'gg': return { to: fnb(sol(has ? Math.min(n, NL) : 1)), lw: true };
+        case 'H': return { to: fnb(sol(Math.min(NL, topLine() + (has ? n - 1 : 0)))), lw: true };
+        case 'L': return { to: fnb(sol(Math.max(1, Math.min(NL, topLine() + visLines()) - (has ? n - 1 : 0)))), lw: true };
+        case 'M': return { to: fnb(sol(Math.min(NL, topLine() + Math.floor(Math.min(visLines(), NL - topLine()) / 2)))), lw: true };
+        case '}': { let l = L; for (let i = 0; i < n; i++) { while (l < NL && lineText(l) === '') l++; while (l < NL && lineText(l) !== '') l++; } return { to: lineText(l) === '' ? sol(l) : Math.max(sol(l), le(sol(l)) - (forOp ? 0 : 1)), inc: lineText(l) !== '' && !forOp }; }
+        case '{': { let l = L; for (let i = 0; i < n; i++) { while (l > 1 && lineText(l) === '') l--; while (l > 1 && lineText(l) !== '') l--; } return { to: sol(l) }; }
+        case '%': {
+          if (has) return { to: fnb(sol(Math.max(1, Math.min(NL, Math.ceil((n * NL) / 100))))), lw: true };
+          const pairs = { '(': ')', '[': ']', '{': '}', ')': '(', ']': '[', '}': '{' };
+          let i = p; while (i < e && !pairs[v[i]]) i++;
+          if (i >= e) return null;
+          const o = v[i], c2 = pairs[o], fwd = '([{'.includes(o); let depth = 0;
+          for (let j = i; fwd ? j < v.length : j >= 0; j += fwd ? 1 : -1) { if (v[j] === o) depth++; else if (v[j] === c2 && --depth === 0) return { to: j, inc: true }; }
+          return null;
+        }
+        case 'f': case 'F': case 't': case 'T': case ';': case ',': {
+          let kk = k, c = ch;
+          if (k === ';' || k === ',') { if (!lastFind) return null; kk = lastFind.k; c = lastFind.ch; if (k === ',') kk = { f: 'F', F: 'f', t: 'T', T: 't' }[kk]; }
+          else lastFind = { k, ch };
+          if (!c || c.length !== 1) return null;
+          let q = p;
+          for (let i = 0; i < n; i++) {
+            if (kk === 'f' || kk === 't') { let j = v.indexOf(c, q + 1 + (kk === 't' && (k === ';' || k === ',') && v[q + 1] === c ? 1 : 0)); if (j < 0 || j >= e) return null; q = j; }
+            else { let j = v.lastIndexOf(c, q - 1 - (kk === 'T' && (k === ';' || k === ',') && v[q - 1] === c ? 1 : 0)); if (j < s) return null; q = j; }
+          }
+          if (kk === 't') q--; if (kk === 'T') q++;
+          return { to: q, inc: kk === 'f' || kk === 't' };
+        }
+        case 'n': case 'N': { const d = k === 'n' ? lastDir : -lastDir; let q = p; for (let i = 0; i < n; i++) { const r = search(lastSearch, d, q); if (r == null) return null; q = r; } return { to: q }; }
+        case '*': case '#': case 'g*': case 'g#': {
+          const w = wordAt(p); if (!w) { say('E348: No string under cursor', true); return null; }
+          const pat = k.length === 1 ? `\\<${w.w}\\>` : w.w; lastDir = k.endsWith('*') ? 1 : -1;
+          const r = search(pat, lastDir, k.endsWith('*') ? w.a : w.a); return r == null ? null : { to: r };
+        }
+        case "'": { if (ch === "'" || ch === '`') return null; const m = markPos(ch); if (!m) { say('E20: Mark not set', true); return null; } return { to: fnb(m.pos), lw: true }; }
+        case '`': { const m = markPos(ch); if (!m) { say('E20: Mark not set', true); return null; } return { to: m.pos }; }
+        case '<C-d>': case '<C-u>': { const half = Math.max(1, Math.floor(visLines() / 2)); const dl = k === '<C-d>' ? half : -half; if ((dl > 0 && L >= NL) || (dl < 0 && L <= 1)) return null; ta.scrollTop += dl * metrics().lh; return { to: fnb(sol(Math.max(1, Math.min(NL, L + dl)))), lw: true }; }
+        case '<C-f>': case '<PageDown>': case '<C-b>': case '<PageUp>': { const pg = Math.max(1, visLines() - 1) * n; const dl = k === '<C-f>' || k === '<PageDown>' ? pg : -pg; ta.scrollTop += dl * metrics().lh; return { to: fnb(sol(Math.max(1, Math.min(NL, L + dl)))), lw: true }; }
+        default: return undefined;
+      }
+    };
+
+    // ---- text objects ----
+    const objRange = (obj, p, n) => {
+      const v = V(); const kind = obj[0], t = obj[1]; const s = ls(p), e = le(s);
+      if (t === 'w' || t === 'W') {
+        const big = t === 'W';
+        let a = p, b = p;
+        const c = cls(v[p], big);
+        if (p >= e) return { a: p, b: p };
+        while (a > s && cls(v[a - 1], big) === c) a--;
+        while (b < e && cls(v[b], big) === c) b++;
+        for (let i = 1; i < n; i++) { const c2 = cls(v[b], big); if (b >= e) break; while (b < e && cls(v[b], big) === c2) b++; }
+        if (kind === 'a') {
+          if (c === 0) { const c2 = cls(v[b], big); while (b < e && cls(v[b], big) === c2) b++; }
+          else if (b < e && /[ \t]/.test(v[b])) { while (b < e && /[ \t]/.test(v[b])) b++; }
+          else { while (a > s && /[ \t]/.test(v[a - 1])) a--; }
+        }
+        return { a, b };
+      }
+      if (t === 'p') {
+        const L = lineOf(p); const NL = nLines(); const blank = lineText(L).trim() === '';
+        let l1 = L, l2 = L;
+        while (l1 > 1 && (lineText(l1 - 1).trim() === '') === blank) l1--;
+        while (l2 < NL && (lineText(l2 + 1).trim() === '') === blank) l2++;
+        if (kind === 'a') { while (l2 < NL && lineText(l2 + 1).trim() === '' && !blank) l2++; }
+        return { l1, l2, lw: true };
+      }
+      const pairs = { '(': '()', ')': '()', b: '()', '[': '[]', ']': '[]', '{': '{}', '}': '{}', B: '{}', '<': '<>', '>': '<>' };
+      if (pairs[t]) {
+        const [o, c] = pairs[t];
+        let open = -1, depth = 0;
+        for (let i = v[p] === c ? p - 1 : p; i >= 0; i--) { if (v[i] === c) depth++; else if (v[i] === o) { if (depth === 0) { open = i; break; } depth--; } }
+        if (open < 0) return null;
+        let close = -1; depth = 0;
+        for (let i = open + 1; i < v.length; i++) { if (v[i] === o) depth++; else if (v[i] === c) { if (depth === 0) { close = i; break; } depth--; } }
+        if (close < 0) return null;
+        if (kind === 'a') return { a: open, b: close + 1 };
+        let a = open + 1, b = close;
+        if (v[a] === '\n') { a++; if (/^[ \t]*$/.test(v.slice(ls(b), b))) { b = ls(b); return a <= b ? { a, b, lw: b > a, l1: lineOf(a), l2: lineOf(b - 1) } : { a, b: a }; } }
+        return { a, b };
+      }
+      if (t === '"' || t === "'" || t === '`') {
+        const qs = []; for (let i = s; i < e; i++) if (v[i] === t && v[i - 1] !== '\\') qs.push(i);
+        let q0 = -1, q1 = -1;
+        for (let i = 0; i + 1 < qs.length; i += 2) { if (qs[i] <= p && p <= qs[i + 1]) { q0 = qs[i]; q1 = qs[i + 1]; break; } }
+        if (q0 < 0) { for (let i = 0; i + 1 < qs.length; i += 2) if (qs[i] > p) { q0 = qs[i]; q1 = qs[i + 1]; break; } }
+        if (q0 < 0) return null;
+        if (kind === 'i') return { a: q0 + 1, b: q1 };
+        let a = q0, b = q1 + 1;
+        if (b < e && /[ \t]/.test(v[b])) { while (b < e && /[ \t]/.test(v[b])) b++; } else { while (a > s && /[ \t]/.test(v[a - 1])) a--; }
+        return { a, b };
+      }
+      return null;
+    };
+
+    // ---- operators ----
+    const rangeOf = (p, mv) => {
+      if (mv.lw) return { l1: Math.min(lineOf(p), lineOf(mv.to)), l2: Math.max(lineOf(p), lineOf(mv.to)), lw: true };
+      let a = Math.min(p, mv.to), b = Math.max(p, mv.to);
+      const v = V();
+      if (mv.inc && b < v.length && !(v[b] === '\n' && ls(b) === b)) b++;
+      if (!mv.inc && b > a && b === ls(b) && lineOf(b) > lineOf(a) && b <= v.length) {
+        b = b - 1;
+        if (a <= fnb(a)) return { l1: lineOf(a), l2: lineOf(b), lw: true };
+      }
+      return { a, b };
+    };
+    const report = (k, what) => { if (k >= 3) say(`${k} ${what}`); };
+    const startInsert = (p, how) => {
+      mode = how === 'R' ? 'replace' : 'insert';
+      cur = p; ta.setSelectionRange(p, p);
+      insV0 = V(); insReplace = how === 'R';
+      lastIns = p;
+      showMode();
+    };
+    const applyOp = (op, R, reg, n) => {
+      const v = V();
+      if (R.lw) {
+        const { l1, l2 } = R; const k = l2 - l1 + 1;
+        if (op === 'y') { setReg(reg, linesText(l1, l2), 'l', null, true); if (lineOf(cur) !== l1) cur = sol(l1) + Math.min(colOf(cur), lineText(l1).length); report(k, 'lines yanked'); return; }
+        if (op === 'd') { setReg(reg, delLines(l1, l2), 'l'); cur = fnb(sol(Math.min(l1, nLines()))); report(k, 'fewer lines'); return; }
+        if (op === 'c') { const text = linesText(l1, l2); setReg(reg, text, 'l'); const ind = set.ai ? indentOf(l1) : ''; const a = sol(l1); const b = le(sol(l2)); replace(a, b, ind); startInsert(a + ind.length); return; }
+        if (op === '>' || op === '<') { shiftLines(l1, l2, op === '>' ? 1 : -1, n || 1); cur = fnb(sol(l1)); report(k, `lines ${op}ed ${n || 1} time${(n || 1) > 1 ? 's' : ''}`); return; }
+        if (op === '=') { cur = fnb(sol(l1)); report(k, 'lines indented '); return; }
+        if (op === 'g~' || op === 'gu' || op === 'gU') { const a = sol(l1), b = le(sol(l2)); replace(a, b, caseMap(v.slice(a, b), op[1])); cur = clampN(lineOf(cur) === l1 ? cur : a); report(k, 'lines changed'); return; }
+        if (op === 'J' || op === 'gJ') { joinLines(l1, Math.max(l2, l1 + 1), op === 'J'); return; }
+        return;
+      }
+      if (R.block) { return blockOp(op, R, reg); }
+      const { a, b } = R;
+      const text = v.slice(a, b);
+      if (op === 'y') { setReg(reg, text, 'c', null, true); cur = a; return; }
+      if (op === 'd') { setReg(reg, text, 'c'); replace(a, b, ''); cur = clampN(a); return; }
+      if (op === 'c') { setReg(reg, text, 'c'); replace(a, b, ''); startInsert(a); return; }
+      if (op === 'g~' || op === 'gu' || op === 'gU') { replace(a, b, caseMap(text, op[1])); cur = clampN(a); return; }
+      if (op === '>' || op === '<' || op === '=') return applyOp(op, { l1: lineOf(a), l2: lineOf(Math.max(a, b - 1)), lw: true }, reg, n);
+      if (op === 'J' || op === 'gJ') { joinLines(lineOf(a), Math.max(lineOf(Math.max(a, b - 1)), lineOf(a) + 1), op === 'J'); return; }
+    };
+    const blockRows = (B) => {
+      const rows = [];
+      for (let L = B.l1; L <= B.l2; L++) {
+        const t = lineText(L); const a = sol(L);
+        const i1 = idxAt(t, B.c1);
+        const i2 = B.dollar ? t.length : Math.min(t.length, idxAt(t, B.c2) + 1);
+        rows.push({ L, a, t, i1, i2: Math.max(i1, i2), short: vcol(t, t.length) <= B.c1 });
+      }
+      return rows;
+    };
+    const blockOp = (op, B, reg) => {
+      const rows = blockRows(B);
+      const topLeft = () => { const t = lineText(B.l1); cur = clampN(sol(B.l1) + Math.min(idxAt(t, B.c1), t.length)); };
+      if (op === 'y') { setReg(reg, rows.map((r) => r.t.slice(r.i1, r.i2)).join('\n'), 'b', rows.map((r) => r.t.slice(r.i1, r.i2)), true); topLeft(); if (rows.length >= 3) say(`block of ${rows.length} lines yanked`); return; }
+      if (op === 'd' || op === 'c') {
+        const cut = rows.map((r) => r.t.slice(r.i1, r.i2));
+        setReg(reg, cut.join('\n'), 'b', cut);
+        for (let k = rows.length - 1; k >= 0; k--) { const r = rows[k]; if (r.i2 > r.i1) replace(sol(r.L) + r.i1, sol(r.L) + r.i2, ''); }
+        topLeft();
+        if (op === 'c') { const t = lineText(B.l1); const p = sol(B.l1) + Math.min(idxAt(t, B.c1), t.length); blockIns = { l1: B.l1, l2: B.l2, vc: B.c1, append: false, dollar: false }; startInsert(p); }
+        return;
+      }
+      if (op === 'g~' || op === 'gu' || op === 'gU') { for (const r of rows) replace(sol(r.L) + r.i1, sol(r.L) + r.i2, caseMap(r.t.slice(r.i1, r.i2), op[1])); topLeft(); return; }
+      if (op === '>' || op === '<') { shiftLines(B.l1, B.l2, op === '>' ? 1 : -1, 1); cur = fnb(sol(B.l1)); return; }
+      if (op === 'J' || op === 'gJ') { joinLines(B.l1, Math.max(B.l2, B.l1 + 1), op === 'J'); return; }
+    };
+    const put = (reg, after, n) => {
+      const R = regs[reg || '"'];
+      if (!R) { say(`E353: Nothing in register ${reg || '"'}`, true); return false; }
+      if (R.type === 'l') {
+        const text = R.text.repeat(n); const L = lineOf(cur);
+        const at = after ? putBelow(L, text) : putAbove(L, text);
+        cur = fnb(at); report(text.split('\n').length - 1, 'more lines');
+        return true;
+      }
+      if (R.type === 'b') {
+        const L0 = lineOf(cur); const t0 = lineText(L0);
+        const vc = after && t0.length ? vcol(t0, cur - ls(cur) + 1) : colOf(cur);
+        R.rows.forEach((row, k) => {
+          let L = L0 + k;
+          for (let g = 0; g < 1000 && L > nLines(); g++) { const e = V().length; replace(e, e, V().length && V().endsWith('\n') ? '\n' : '\n\n'); }
+          let t = lineText(L); const a = sol(L); const w = vcol(t, t.length);
+          if (w < vc) { replace(a + t.length, a + t.length, ' '.repeat(vc - w)); t = lineText(L); }
+          const i = idxAt(t, vc); replace(a + i, a + i, row.repeat(n));
+        });
+        const t = lineText(L0); cur = clampN(sol(L0) + idxAt(t, vc));
+        return true;
+      }
+      const text = R.text.repeat(n); const s = ls(cur), e = le(s);
+      const at = after && e > s ? cur + 1 : cur;
+      replace(at, at, text);
+      cur = text.includes('\n') ? at : Math.max(at, at + text.length - 1);
+      return true;
+    };
+
+    // ---- insert mode ----
+    const insertedText = () => {
+      const a0 = insV0, a1 = V();
+      let i = 0; while (i < a0.length && i < a1.length && a0[i] === a1[i]) i++;
+      let j = 0; while (j < a0.length - i && j < a1.length - i && a0[a0.length - 1 - j] === a1[a1.length - 1 - j]) j++;
+      return a1.slice(i, a1.length - j);
+    };
+    const leaveInsert = () => {
+      let p = ta.selectionStart;
+      const text = insertedText();
+      if (insCount > 1 && text) { const add = (insNewline ? '\n' + text : text).repeat(insCount - 1); replace(p, p, add); p += add.length; }
+      if (blockIns && text && !text.includes('\n')) {
+        for (let L = blockIns.l1 + 1; L <= blockIns.l2; L++) {
+          const t = lineText(L); const a = sol(L); const w = vcol(t, t.length);
+          if (blockIns.dollar) { replace(a + t.length, a + t.length, text); continue; }
+          if (w < blockIns.vc) { if (!blockIns.append) continue; replace(a + t.length, a + t.length, ' '.repeat(blockIns.vc - w)); }
+          const t2 = lineText(L); const i = idxAt(t2, blockIns.vc); replace(a + i, a + i, text);
+        }
+        const t = lineText(blockIns.l1); p = sol(blockIns.l1) + idxAt(t, blockIns.vc) + (blockIns.append ? 0 : 0);
+        if (!blockIns.append) p += 1;
+      }
+      if (pending && !replaying) { pending.text = text; pending.replace = insReplace; lastChange = pending; }
+      pending = null; blockIns = null; insCount = 1; insNewline = false;
+      mode = 'normal';
+      cur = clampN(p > ls(p) ? p - 1 : p);
+      lastIns = p;
+      marks['^'] = { line: lineOf(p), col: p - ls(p) };
+      say('');
+      render();
+    };
+    const replaceChar = (ch) => {
+      const p = ta.selectionStart; const e = le(p);
+      if (ch === '\n') { replace(p, p, '\n'); ta.setSelectionRange(p + 1, p + 1); return; }
+      replace(p, p < e ? p + 1 : p, ch); ta.setSelectionRange(p + 1, p + 1);
+    };
+    const insertKey = (t) => {
+      if (t === '<Esc>' || t === '<C-[>' || t === '<C-c>') { leaveInsert(); return true; }
+      if (t === '<Insert>') { mode = mode === 'insert' ? 'replace' : 'insert'; insReplace = mode === 'replace'; showMode(); return true; }
+      const p = ta.selectionStart, q = ta.selectionEnd;
+      if (t === '<Tab>') { const txt = set.et ? ' '.repeat(set.ts - (colOf(p) % set.ts)) : '\t'; ta.setRangeText(txt, p, q, 'end'); afterInput(); return true; }
+      if (t === '<C-w>') { const s = ls(p); if (p === s) { if (p > 0) { replace(p - 1, p, ''); ta.setSelectionRange(p - 1, p - 1); } } else { const m = /(\w+|[^\w\s]+)?[ \t]*$/.exec(V().slice(s, p)); const a = p - Math.max(1, m[0].length); replace(a, p, ''); ta.setSelectionRange(a, a); } afterInput(); return true; }
+      if (t === '<C-u>') { const s = ls(p); const a = p > fnb(p) ? fnb(p) : s; replace(a, p, ''); ta.setSelectionRange(a, a); afterInput(); return true; }
+      if (t === '<C-h>') { if (p > 0) { replace(p - 1, p, ''); ta.setSelectionRange(p - 1, p - 1); } afterInput(); return true; }
+      if (t === '<C-t>' || t === '<C-d>') { const L = lineOf(p); const before = indentOf(L).length; shiftLines(L, L, t === '<C-t>' ? 1 : -1, 1); const after = indentOf(L).length; const np = Math.max(sol(L), p + after - before); ta.setSelectionRange(np, np); afterInput(); return true; }
+      if (t === '<CR>' && set.ai && !set.paste) { const ind = indentOf(lineOf(p)); ta.setRangeText('\n' + ind, p, q, 'end'); afterInput(); return true; }
+      if (t === '<C-o>' || t === '<C-r>' || t === '<C-v>' || t === '<C-k>' || t === '<C-x>' || t === '<C-n>' || t === '<C-p>') return true;
+      if (mode === 'replace') {
+        if (t.length === 1) { replaceChar(t); afterInput(); return true; }
+        if (t === '<BS>') { if (p > 0 && p > ls(p)) ta.setSelectionRange(p - 1, p - 1); afterInput(); return true; }
+        if (t === '<CR>') { replaceChar('\n'); afterInput(); return true; }
+      }
+      if (t.startsWith('<C-')) return true;
+      return false;
+    };
+    const afterInput = () => { cur = ta.selectionStart; keepVisible(); paintLayer(); paintGutter(); ruler(); };
+
+    // ---- parser ----
+    const OPS = ['d', 'c', 'y', '>', '<', '=', 'g~', 'gu', 'gU'];
+    const parse = (t) => {
+      let i = 0; const r = {};
+      if (t[i] === '"') { if (t.length < 2) return { need: 1 }; r.reg = t[1]; i = 2; }
+      const num = () => { let s = ''; while (i < t.length && (/[1-9]/.test(t[i]) || (s && t[i] === '0'))) s += t[i++]; return s ? +s : 0; };
+      r.c1 = num();
+      if (i >= t.length) return { need: 1 };
+      let k = t[i++];
+      if (k === 'g' || k === 'z' || k === 'Z' || k === '[' || k === ']' || k === '<C-w>') { if (i >= t.length) return { need: 1 }; k += t[i++]; }
+      if ('fFtTrm\'`q@'.includes(k) && k.length === 1) { if (i >= t.length) return { need: 1 }; r.ch = t[i++]; }
+      r.k = k;
+      if (mode === 'normal' && OPS.includes(k)) {
+        r.op = k; r.c2 = num();
+        if (i >= t.length) return { need: 1 };
+        let m = t[i++];
+        if (m === 'g') { if (i >= t.length) return { need: 1 }; m += t[i++]; }
+        if (m === 'i' || m === 'a') { if (i >= t.length) return { need: 1 }; r.obj = m + t[i++]; return r; }
+        if ('fFtT\'`'.includes(m) && m.length === 1) { if (i >= t.length) return { need: 1 }; r.ch = t[i++]; }
+        if (m === k || (k.length === 2 && (m === k[1] || m === k))) { r.line = true; return r; }
+        if (m === '<Esc>' || m === '<C-c>') return { bad: 1 };
+        r.m = m; return r;
+      }
+      if (isVis() && (k === 'i' || k === 'a')) { if (i >= t.length) return { need: 1 }; r.obj = k + t[i++]; return r; }
+      return r;
+    };
+    const CHANGES = new Set(['x', '<Del>', 'X', 'D', 'C', 's', 'S', 'p', 'P', 'J', 'gJ', 'r', '~', 'i', 'a', 'I', 'A', 'o', 'O', 'R', 'gI', 'gi', '<C-a>', '<C-x>', '&', '<Insert>']);
+    const feed = (t) => {
+      if (closed) return;
+      if (mode === 'normal' && !kb.length) { const p = ta.selectionStart; if (p !== cur) cur = clampN(p); }
+      kb.push(t);
+      let r = parse(kb);
+      if (r.need) { ruler(); return; }
+      const toks = kb; kb = [];
+      if (r.bad) { render(); return; }
+      run(r, toks);
+      if (!closed) { if (mode !== 'insert' && mode !== 'replace') render(); else { keepVisible(); paintLayer(); paintGutter(); ruler(); } }
+    };
+    const run = (r, toks) => {
+      const n = r.c1 || 1; const has = !!r.c1;
+      if (isVis()) return runVisual(r, n, has);
+      return runNormal(r, n, has, toks);
+    };
+    const record = (toks) => { if (!replaying) { pending = { toks: toks.slice(), text: null }; lastChange = pending; } };
+    const runNormal = (r, n, has, toks) => {
+      const k = r.k; const p = cur; const s = ls(p), e = le(s); const v = V();
+      if (k !== 'j' && k !== 'k' && k !== '<Up>' && k !== '<Down>' && k !== '<C-n>' && k !== '<C-p>' && k !== '<C-j>' && k !== '$' && k !== '<End>') want = null;
+      if (r.op) {
+        const cnt = (r.c1 || 1) * (r.c2 || 1); const hasC = !!(r.c1 || r.c2);
+        let R;
+        if (r.line) R = { l1: lineOf(p), l2: Math.min(nLines(), lineOf(p) + cnt - 1), lw: true };
+        else if (r.obj) { R = objRange(r.obj, p, cnt); if (!R) return; if (R.lw && R.l1 == null) R = { l1: lineOf(R.a), l2: lineOf(R.b), lw: true }; }
+        else {
+          let mk = r.m;
+          if (r.op === 'c' && (mk === 'w' || mk === 'W') && v[p] && !/\s/.test(v[p])) {
+            const big = mk === 'W'; let q = p;
+            for (let i = 0; i < cnt; i++) { if (i === 0 && cls(v[p], big) !== cls(v[p + 1], big)) { q = p; continue; } q = wEnd(q, big); }
+            R = { a: p, b: q + 1 };
+          } else {
+            const mv = motion(mk, r.ch, p, cnt, hasC, true);
+            if (mv === undefined || mv === null) return;
+            R = rangeOf(p, mv);
+          }
+        }
+        if (r.op !== 'y') { snap(); record(toks); }
+        applyOp(r.op, R, r.reg, 1);
+        if (mode !== 'insert') pending = null;
+        return;
+      }
+      const mv = motion(k, r.ch, p, n, has, false);
+      if (mv !== undefined) {
+        if (mv === null) return;
+        if (k === '/' || k === 'n' || k === 'N' || k === "'" || k === '`' || k === 'G' || k === 'gg' || k === '*' || k === '#' || k === '%' || k === '{' || k === '}') marks["'"] = { line: lineOf(p), col: p - s };
+        cur = clampN(mv.to);
+        if (!mv.keep) want = null;
+        return;
+      }
+      if (CHANGES.has(k)) { snap(); record(toks); }
+      switch (k) {
+        case '<Esc>': return;
+        case 'x': case '<Del>': if (e > s) { applyOp('d', { a: p, b: Math.min(e, p + n) }, r.reg); } return;
+        case 'X': if (p > s) applyOp('d', { a: Math.max(s, p - n), b: p }, r.reg); return;
+        case 'D': { const L2 = Math.min(nLines(), lineOf(p) + n - 1); const b = le(sol(L2)); if (n > 1) { applyOp('d', { a: p, b }, r.reg); } else applyOp('d', { a: p, b: e }, r.reg); return; }
+        case 'C': { const L2 = Math.min(nLines(), lineOf(p) + n - 1); applyOp('c', { a: p, b: le(sol(L2)) }, r.reg); insCount = 1; return; }
+        case 's': applyOp('c', { a: p, b: Math.min(e, p + n) }, r.reg); return;
+        case 'S': applyOp('c', { l1: lineOf(p), l2: Math.min(nLines(), lineOf(p) + n - 1), lw: true }, r.reg); return;
+        case 'Y': applyOp('y', { l1: lineOf(p), l2: Math.min(nLines(), lineOf(p) + n - 1), lw: true }, r.reg); return;
+        case 'p': case 'P': put(r.reg, k === 'p', n); return;
+        case 'gp': case 'gP': put(r.reg, k === 'gp', n); return;
+        case 'J': case 'gJ': joinLines(lineOf(p), lineOf(p) + Math.max(1, n - 1), k === 'J'); return;
+        case 'r': {
+          if (!r.ch || (r.ch.length > 1 && r.ch !== '<CR>') || p + n > e) { undo.pop(); return; }
+          if (r.ch === '<CR>') { replace(p, p + n, '\n'); cur = p + 1; return; }
+          replace(p, p + n, r.ch.repeat(n)); cur = p + n - 1; return;
+        }
+        case '~': { if (e === s) return; const b = Math.min(e, p + n); replace(p, b, caseMap(v.slice(p, b), '~')); cur = clampN(b); return; }
+        case 'i': case '<Insert>': insCount = n; startInsert(p); return;
+        case 'a': insCount = n; startInsert(e > s ? p + 1 : p); return;
+        case 'I': insCount = n; startInsert(fnb(p)); return;
+        case 'gI': insCount = n; startInsert(s); return;
+        case 'A': insCount = n; startInsert(e); return;
+        case 'gi': { const q = lastIns != null ? Math.min(lastIns, V().length) : p; startInsert(q); return; }
+        case 'o': { const ind = set.ai ? indentOf(lineOf(p)) : ''; replace(e, e, '\n' + ind); insCount = n; insNewline = true; startInsert(e + 1 + ind.length); return; }
+        case 'O': { const ind = set.ai ? indentOf(lineOf(p)) : ''; replace(s, s, ind + '\n'); insCount = n; insNewline = true; startInsert(s + ind.length); return; }
+        case 'R': insCount = n; startInsert(p, 'R'); return;
+        case 'u': doUndo(n); return;
+        case '<C-r>': doRedo(n); return;
+        case 'U': doUndo(1); return;
+        case '.': {
+          if (!lastChange) return;
+          const lc = lastChange; let tk = lc.toks.slice();
+          if (has) { let j = 0; if (tk[0] === '"') j = 2; while (j < tk.length && /\d/.test(tk[j]) && !(tk[j] === '0' && j === (tk[0] === '"' ? 2 : 0))) tk.splice(j, 1); tk.splice(tk[0] === '"' ? 2 : 0, 0, ...String(n).split('')); }
+          snap(); replaying = true;
+          try {
+            const pr = parse(tk);
+            if (!pr.need && !pr.bad) run(pr, tk);
+            if (mode === 'insert' || mode === 'replace') {
+              if (lc.text) { if (mode === 'replace') { for (const ch of lc.text) replaceChar(ch); } else { const q = ta.selectionStart; replace(q, q, lc.text); ta.setSelectionRange(q + lc.text.length, q + lc.text.length); } }
+              leaveInsert();
+            }
+          } finally { replaying = false; }
+          lastChange = lc;
+          return;
+        }
+        case 'v': case 'V': case '<C-v>': case '<C-q>':
+          mode = k === 'v' ? 'visual' : k === 'V' ? 'vline' : 'vblock'; anc = p; blockDollar = false; showMode(); return;
+        case 'gv': if (!lastVis) return; mode = lastVis.mode; anc = Math.min(lastVis.anc, V().length); cur = clampN(lastVis.cur); blockDollar = lastVis.dollar; showMode(); return;
+        case ':': openCmd(':', has ? (n === 1 ? '.' : `.,.+${n - 1}`) : ''); return;
+        case '/': case '?': openCmd(k); return;
+        case 'ZZ': runEx('x'); return;
+        case 'ZQ': runEx('q!'); return;
+        case 'zz': case 'z.': { const m = metrics(); ta.scrollTop = Math.max(0, (lineOf(p) - 1) * m.lh - ta.clientHeight / 2 + m.lh); return; }
+        case 'zt': case 'z<CR>': ta.scrollTop = (lineOf(p) - 1) * metrics().lh; return;
+        case 'zb': case 'z-': { const m = metrics(); ta.scrollTop = Math.max(0, lineOf(p) * m.lh - ta.clientHeight + 2 * m.pt); return; }
+        case '<C-e>': ta.scrollTop += metrics().lh * n; if (lineOf(cur) < topLine()) cur = clampN(sol(topLine())); return;
+        case '<C-y>': ta.scrollTop -= metrics().lh * n; if (lineOf(cur) > topLine() + visLines()) cur = clampN(sol(topLine() + visLines())); return;
+        case '<C-g>': { const nl = nLines(); say(V().length ? `"${name}"${V() !== saved ? ' [Modified]' : ''}${opts.readonly ? ' [readonly]' : ''} ${plural(nl, 'line')} --${Math.floor((lineOf(p) * 100) / nl)}%--` : `"${name}" --No lines in buffer--`); return; }
+        case '<C-a>': case '<C-x>': {
+          const t = V().slice(s, e); const re = /-?\d+/g; let m; let found = null;
+          while ((m = re.exec(t))) { if (m.index + m[0].length > p - s) { found = m; break; } }
+          if (!found) { undo.pop(); return; }
+          const val = parseInt(found[0], 10) + (k === '<C-a>' ? n : -n);
+          const a = s + found.index; replace(a, a + found[0].length, String(val)); cur = a + String(val).length - 1; return;
+        }
+        case '&': if (lastSub) exCmd(`s${lastSub.d}${lastSub.pat}${lastSub.d}${lastSub.rep}${lastSub.d}`, lineOf(p), lineOf(p), false); return;
+        case 'm': if (r.ch && /^[a-zA-Z'`<>]$/.test(r.ch)) marks[r.ch] = { line: lineOf(p), col: p - s }; return;
+        case 'q': say('Macro recording is not available in the browser lab'); return;
+        case '@': say('Macros are not available in the browser lab'); return;
+        case '<C-c>': say('Type  :qa!  and press <Enter> to abandon all changes and exit Vim'); return;
+        case '<C-l>': say(''); return;
+        case 'K': say('E149: Sorry, no help for this word; open a second terminal and run man'); return;
+        default: return;
+      }
+    };
+    const exitVisual = () => {
+      lastVis = { mode, anc, cur, dollar: blockDollar };
+      const a = Math.min(anc, cur), b = Math.max(anc, cur);
+      marks['<'] = { line: lineOf(a), col: mode === 'vline' ? 0 : a - ls(a) };
+      marks['>'] = { line: lineOf(b), col: mode === 'vline' ? 2147483647 : b - ls(b) };
+      mode = 'normal'; blockDollar = false;
+      cur = clampN(cur);
+      say('');
+    };
+    const selRange = () => {
+      if (mode === 'vline') return { l1: Math.min(lineOf(anc), lineOf(cur)), l2: Math.max(lineOf(anc), lineOf(cur)), lw: true };
+      if (mode === 'vblock') return Object.assign({ block: true }, blockBox());
+      const a = Math.min(anc, cur); const b = Math.min(V().length, Math.max(anc, cur) + 1);
+      return { a, b };
+    };
+    const runVisual = (r, n, has) => {
+      const k = r.k;
+      if (k !== 'j' && k !== 'k' && k !== '<Up>' && k !== '<Down>' && k !== '$' && k !== '<End>') want = null;
+      if (r.obj) {
+        const R = objRange(r.obj, cur, n); if (!R) return;
+        if (R.lw && R.l1 != null && R.a == null) { anc = sol(R.l1); cur = clampN(le(sol(R.l2))); if (mode === 'visual') mode = 'vline'; }
+        else if (R.b > R.a) { anc = R.a; cur = R.b - 1; }
+        showMode(); return;
+      }
+      const mv = motion(k, r.ch, cur, n, has, false);
+      if (mv !== undefined) {
+        if (mv === null) return;
+        const s = ls(mv.to), e = le(s);
+        cur = Math.max(s, Math.min(mv.to, e > s ? e - 1 : s));
+        if (mode === 'vblock') blockDollar = !!mv.dollar;
+        if (!mv.keep) want = null;
+        return;
+      }
+      const R = selRange();
+      const reg = r.reg;
+      const finish = () => { if (isVis()) exitVisual(); };
+      switch (k) {
+        case '<Esc>': case '<C-c>': case '<C-[>': finish(); return;
+        case 'v': case 'V': case '<C-v>': case '<C-q>': {
+          const m2 = k === 'v' ? 'visual' : k === 'V' ? 'vline' : 'vblock';
+          if (mode === m2) { finish(); return; }
+          mode = m2; showMode(); return;
+        }
+        case 'o': { const t = anc; anc = cur; cur = t; return; }
+        case 'O': {
+          if (mode !== 'vblock') { const t = anc; anc = cur; cur = t; return; }
+          const ca = colOf(anc), cc = colOf(cur); const la = lineOf(anc), lc = lineOf(cur);
+          anc = sol(la) + idxAt(lineText(la), cc); cur = clampN(sol(lc) + idxAt(lineText(lc), ca)); return;
+        }
+        case 'y': case 'Y': { const RR = k === 'Y' && !R.block ? { l1: lineOf(Math.min(anc, cur)), l2: lineOf(Math.max(anc, cur)), lw: true } : R; exitVisual(); applyOp('y', RR, reg); return; }
+        case 'd': case 'x': case '<Del>': case 'X': case 'D': {
+          let RR = R;
+          if ((k === 'X' || k === 'D') && !R.block) RR = { l1: lineOf(Math.min(anc, cur)), l2: lineOf(Math.max(anc, cur)), lw: true };
+          if (k === 'D' && R.block) RR = Object.assign({}, R, { dollar: true });
+          exitVisual(); snap(); applyOp('d', RR, reg); return;
+        }
+        case 'c': case 's': exitVisual(); snap(); applyOp('c', R, reg); return;
+        case 'C': case 'S': case 'R': {
+          let RR = R.block ? Object.assign({}, R, { dollar: k === 'C' }) : { l1: lineOf(Math.min(anc, cur)), l2: lineOf(Math.max(anc, cur)), lw: true };
+          exitVisual(); snap(); applyOp('c', RR, reg); return;
+        }
+        case 'r': {
+          if (!r.ch || r.ch.length !== 1) { finish(); return; }
+          exitVisual(); snap();
+          if (R.block) { for (const row of blockRows(R)) replace(sol(row.L) + row.i1, sol(row.L) + row.i2, row.t.slice(row.i1, row.i2).replace(/[^\t]|\t/g, r.ch)); const t = lineText(R.l1); cur = clampN(sol(R.l1) + idxAt(t, R.c1)); return; }
+          if (R.lw) { const a = sol(R.l1), b = le(sol(R.l2)); replace(a, b, V().slice(a, b).replace(/[^\n]/g, r.ch)); cur = a; return; }
+          replace(R.a, R.b, V().slice(R.a, R.b).replace(/[^\n]/g, r.ch)); cur = clampN(R.a); return;
+        }
+        case '~': case 'u': case 'U': exitVisual(); snap(); applyOp(k === '~' ? 'g~' : k === 'u' ? 'gu' : 'gU', R, reg); return;
+        case 'g~': case 'gu': case 'gU': case 'g?': exitVisual(); snap(); if (k !== 'g?') applyOp(k, R, reg); return;
+        case '>': case '<': { const l1 = R.lw || R.block ? R.l1 : lineOf(R.a); const l2 = R.lw || R.block ? R.l2 : lineOf(Math.max(R.a, R.b - 1)); exitVisual(); snap(); applyOp(k, { l1, l2, lw: true }, reg, n); return; }
+        case '=': exitVisual(); return;
+        case 'J': case 'gJ': { const l1 = R.lw || R.block ? R.l1 : lineOf(R.a); const l2 = R.lw || R.block ? R.l2 : lineOf(Math.max(R.a, R.b - 1)); exitVisual(); snap(); joinLines(l1, Math.max(l2, l1 + 1), k === 'J'); return; }
+        case 'p': case 'P': {
+          const src = regs[reg || '"']; if (!src) { finish(); say(`E353: Nothing in register ${reg || '"'}`, true); return; }
+          const keep = { text: src.text, type: src.type, rows: src.rows };
+          exitVisual(); snap();
+          const gone = R.lw ? linesText(R.l1, R.l2) : R.block ? null : V().slice(R.a, R.b);
+          if (R.lw) { delLines(R.l1, R.l2); const L = Math.min(R.l1, nLines()); const text = keep.type === 'l' ? keep.text : keep.text + '\n'; const at = R.l1 > nLines() && V().length ? putBelow(nLines(), text) : putAbove(L, text); cur = fnb(at); }
+          else if (R.block) { blockOp('d', R, '_'); regs['~tmp'] = keep; put('~tmp', false, 1); delete regs['~tmp']; }
+          else { replace(R.a, R.b, ''); cur = R.a; if (keep.type === 'l') { replace(R.a, R.a, '\n' + keep.text); cur = R.a + 1; } else { replace(R.a, R.a, keep.text); cur = clampN(R.a + keep.text.length - 1); } }
+          if (k === 'p' && gone != null) setReg(null, gone, R.lw ? 'l' : 'c'); else regs['"'] = keep;
+          return;
+        }
+        case 'I': case 'A': {
+          if (mode !== 'vblock') {
+            const a = Math.min(anc, cur), b = Math.max(anc, cur);
+            const line = mode === 'vline';
+            exitVisual(); snap();
+            startInsert(k === 'I' ? (line ? fnb(a) : a) : (line ? le(b) : Math.min(le(b), b + 1)));
+            return;
+          }
+          const B = blockBox(); exitVisual(); snap();
+          if (k === 'I') { const t = lineText(B.l1); const p = sol(B.l1) + Math.min(idxAt(t, B.c1), t.length); blockIns = { l1: B.l1, l2: B.l2, vc: B.c1, append: false, dollar: false }; startInsert(p); }
+          else { const t = lineText(B.l1); const p = B.dollar ? sol(B.l1) + t.length : sol(B.l1) + Math.min(idxAt(t, B.c2) + 1, t.length); const w = vcol(t, t.length); if (!B.dollar && w <= B.c2) { replace(sol(B.l1) + t.length, sol(B.l1) + t.length, ' '.repeat(B.c2 + 1 - w)); } blockIns = { l1: B.l1, l2: B.l2, vc: B.c2 + 1, append: true, dollar: B.dollar }; startInsert(B.dollar ? p : sol(B.l1) + idxAt(lineText(B.l1), B.c2 + 1)); }
+          return;
+        }
+        case ':': exitVisual(); openCmd(':', "'<,'>"); return;
+        case '/': case '?': openCmd(k); return;
+        case '$': blockDollar = true; return;
+        default: return;
+      }
+    };
+
+    // ---- command line ----
+    const openCmd = (kind, init) => {
+      msgEl.classList.remove('err');
+      msgEl.innerHTML = `<span class="ed-q">${esc(kind)}</span><input class="ed-in" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off">`;
+      const inp = msgEl.querySelector('input'); inp.value = init || ''; cmdInput = inp;
+      setTimeout(() => inp.focus(), 0); inp.focus();
+      const H = cmdHist[kind === ':' ? ':' : '/']; let hi = H.length; let draft = '';
+      const close = () => { cmdInput = null; msgEl.innerHTML = ''; ta.focus(); };
+      inp.addEventListener('keydown', (ev) => {
+        ev.stopPropagation();
+        if (ev.key === 'Enter' || (ev.ctrlKey && (ev.key === 'm' || ev.key === 'j'))) {
+          ev.preventDefault(); const val = inp.value; close();
+          if (val && H[H.length - 1] !== val) H.push(val);
+          if (kind === ':') { if (isVis()) exitVisual(); runEx(val); }
+          else { lastDir = kind === '/' ? 1 : -1; const to = search(val, lastDir); if (to != null) { marks["'"] = { line: lineOf(cur), col: cur - ls(cur) }; cur = isVis() ? to : clampN(to); } }
+          if (!closed) render();
+        } else if (ev.key === 'Escape' || (ev.ctrlKey && (ev.key === 'c' || ev.key === '[')) || (ev.key === 'Backspace' && !inp.value)) {
+          ev.preventDefault(); close(); if (kind === ':' && isVis()) exitVisual(); say(''); render();
+        } else if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') {
+          ev.preventDefault(); if (hi === H.length) draft = inp.value;
+          const d = ev.key === 'ArrowUp' ? -1 : 1; let j = hi + d;
+          while (j >= 0 && j < H.length && !H[j].startsWith(draft)) j += d;
+          if (j < 0) return; if (j >= H.length) { hi = H.length; inp.value = draft; return; }
+          hi = j; inp.value = H[j];
+        } else if (ev.ctrlKey && ev.key === 'u') { ev.preventDefault(); inp.value = inp.value.slice(inp.selectionStart); inp.setSelectionRange(0, 0); }
+        else if (ev.ctrlKey && ev.key === 'w') { ev.preventDefault(); const p = inp.selectionStart; const b = inp.value.slice(0, p).replace(/(\w+|[^\w\s]+)\s*$/, ''); inp.value = b + inp.value.slice(p); inp.setSelectionRange(b.length, b.length); }
+        else if (ev.key === 'Tab') { ev.preventDefault(); if (kind === ':' && opts.complete) { const m = /^(\s*(?:e|edit|w|write|r|read|sav|saveas)!?\s+)(\S*)$/.exec(inp.value); if (m) { const items = opts.complete(m[2]); if (items.length) { let common = items[0]; for (const it of items) { let j = 0; while (j < common.length && common[j] === it[j]) j++; common = common.slice(0, j); } inp.value = m[1] + (items.length === 1 ? items[0] : common); } } } }
+      });
+    };
+
+    // ---- Ex commands ----
+    const expandRep = (rep, m) => {
+      let out = ''; let one = null; let all = null;
+      const add = (s) => { for (const ch of s) { let c = ch; if (one) { c = one === 'u' ? c.toUpperCase() : c.toLowerCase(); one = null; } else if (all) c = all === 'U' ? c.toUpperCase() : c.toLowerCase(); out += c; } };
+      for (let i = 0; i < rep.length; i++) {
+        const ch = rep[i];
+        if (ch === '\\') {
+          const n = rep[++i];
+          if (n === undefined) { add('\\'); break; }
+          if (/\d/.test(n)) add(m[+n] || '');
+          else if (n === 'r' || n === 'n') out += '\n';
+          else if (n === 't') out += '\t';
+          else if (n === 'u' || n === 'l') one = n;
+          else if (n === 'U' || n === 'L') all = n;
+          else if (n === 'e' || n === 'E') { all = null; one = null; }
+          else add(n);
+        } else if (ch === '&') add(m[0]);
+        else if (ch === '~') add(lastSub && lastSub.rep0 != null ? lastSub.rep0 : '');
+        else add(ch);
+      }
+      return out;
+    };
+    const splitDelim = (s, d) => {
+      const parts = []; let curp = '';
+      for (let i = 0; i < s.length; i++) {
+        if (s[i] === '\\' && i + 1 < s.length) { if (s[i + 1] === d && d !== '\\') { curp += /[.*[\]^$~]/.test(d) ? '\\' + d : d; i++; continue; } curp += s[i] + s[i + 1]; i++; continue; }
+        if (s[i] === d && parts.length < 2) { parts.push(curp); curp = ''; continue; }
+        curp += s[i];
+      }
+      parts.push(curp);
+      return parts;
+    };
+    const substitute = (pat, rep, flags, l1, l2, count) => {
+      if (pat === '') pat = lastSearch;
+      if (!pat) { say('E35: No previous regular expression', true); return; }
+      if (count) { l1 = l2; l2 = Math.min(nLines(), l1 + count - 1); }
+      const g = flags.includes('g');
+      const re0 = vimRe(pat, { ic: flags.includes('i') ? true : flags.includes('I') ? false : undefined });
+      if (!re0) { say(`E486: Pattern not found: ${pat}`, true); return; }
+      const re = new RegExp(re0.source, re0.flags.replace('g', '').replace('m', '') + (g ? 'g' : ''));
+      lastSearch = pat;
+      let subs = 0, lines = 0, last = null;
+      const countOnly = flags.includes('n');
+      if (!countOnly) snap();
+      for (let L = l1; L <= l2 && L <= nLines(); L++) {
+        const a = sol(L); const t = lineText(L);
+        let hits = 0;
+        const nt = t.replace(re, (...args) => { hits++; const groups = args.slice(0, -2).filter((x) => typeof x !== 'object' || x === undefined); return expandRep(rep, groups); });
+        if (!hits) continue;
+        subs += hits; lines++; last = L;
+        if (countOnly) continue;
+        replace(a, a + t.length, nt);
+        const added = (nt.match(/\n/g) || []).length; L += added; l2 += added;
+      }
+      lastSub = { pat, rep0: rep, rep, d: '/', flags };
+      if (!subs) { if (!flags.includes('e')) { if (!countOnly) undo.pop(); say(`E486: Pattern not found: ${pat}`, true); } return; }
+      if (countOnly) { say(`${plural(subs, 'match')} on ${plural(lines, 'line')}`.replace('matchs', 'matches')); return; }
+      cur = fnb(sol(last));
+      if (subs > 2) say(`${plural(subs, 'substitution')} on ${plural(lines, 'line')}`); else say('');
+    };
+    const markLine = (ch) => { const m = markPos(ch); return m ? m.line : null; };
+    const runEx = (raw) => {
+      let c = String(raw).replace(/^[:\s]+/, '');
+      if (!c) return;
+      if (c[0] === '"') return;
+      let i = 0; const NL = nLines(); const curL = lineOf(cur);
+      const addr = () => {
+        let L = null; let m;
+        const rest = () => c.slice(i);
+        while (c[i] === ' ') i++;
+        if ((m = /^\d+/.exec(rest()))) { L = +m[0]; i += m[0].length; }
+        else if (c[i] === '.') { L = curL; i++; }
+        else if (c[i] === '$') { L = NL; i++; }
+        else if (c[i] === "'" && c[i + 1]) { const ml = markLine(c[i + 1]); if (ml == null) throw new Error('E20: Mark not set'); L = ml; i += 2; }
+        else if ((m = /^\/((?:\\.|[^/])*)\/?/.exec(rest()))) { const r2 = findMatch(m[1] || lastSearch, le(sol(curL)), 1, true); if (!r2) throw new Error(`E486: Pattern not found: ${m[1]}`); L = lineOf(r2.to); lastSearch = m[1] || lastSearch; i += m[0].length; }
+        else if ((m = /^\?((?:\\.|[^?])*)\??/.exec(rest()))) { const r2 = findMatch(m[1] || lastSearch, sol(curL), -1, true); if (!r2) throw new Error(`E486: Pattern not found: ${m[1]}`); L = lineOf(r2.to); i += m[0].length; }
+        while ((m = /^\s*([+-])(\d*)/.exec(rest())) && m[0].trim()) { if (L == null) L = curL; L += (m[1] === '+' ? 1 : -1) * (m[2] ? +m[2] : 1); i += m[0].length; }
+        return L;
+      };
+      let l1 = null, l2 = null, ranged = false;
+      try {
+        if (c[0] === '%') { l1 = 1; l2 = NL; i = 1; ranged = true; }
+        else {
+          l1 = addr(); if (l1 != null) ranged = true;
+          if (c[i] === ',' || c[i] === ';') { i++; l2 = addr(); if (l2 == null) l2 = curL; if (l1 == null) l1 = curL; ranged = true; } else l2 = l1;
+        }
+      } catch (err) { say(err.message, true); return; }
+      const rest = c.slice(i).trim();
+      if (l1 == null) { l1 = l2 = curL; }
+      if (l1 > l2) { const t = l1; l1 = l2; l2 = t; }
+      if (l2 > NL || l1 < 0) { say('E16: Invalid range', true); return; }
+      if (!rest) { if (ranged) { marks["'"] = { line: curL, col: 0 }; cur = fnb(sol(Math.max(1, l2))); } return; }
+      exCmd(rest, Math.max(1, l1), Math.max(l2, l1 === 0 ? 0 : l2), ranged, l1 === 0);
+    };
+    const fileInfo = () => { const nl = V() ? nLines() : 0; return `${nl}L, ${bytes(V().length && !V().endsWith('\n') ? V() + '\n' : V())}B`; };
+    const doWrite = (bang, fname, l1, l2, ranged) => {
+      if (fname && fname !== path) {
+        if (!opts.saveAs) { say('E212: Can\'t open file for writing', true); return false; }
+        const text = ranged ? linesText(l1, l2) : (V().length && !V().endsWith('\n') ? V() + '\n' : V());
+        const r = opts.saveAs(fname, text, bang);
+        if (r && r.error) { say(r.error, true); return false; }
+        say(`"${fname}" ${r && r.isNew ? '[New] ' : ''}${text ? text.split('\n').length - 1 : 0}L, ${bytes(text)}B written`);
+        return true;
+      }
+      if (!path) { say('E32: No file name', true); return false; }
+      if (opts.readonly && !bang) { say("E45: 'readonly' option is set (add ! to override)", true); return false; }
+      const txt = V().length && !V().endsWith('\n') ? V() + '\n' : V();
+      if (opts.save) { const err = opts.save(txt); if (err) { say(`"${name}" E212: Can't open file for writing`, true); return false; } }
+      const isNew = opts.isNew && written == null;
+      saved = V(); written = txt;
+      say(`"${name}" ${isNew ? '[New] ' : ''}${fileInfo()} written`);
+      return true;
+    };
+    const quit = (bang) => { if (!bang && V() !== saved) { say('E37: No write since last change (add ! to override)', true); return; } ed.close(written); };
+    const SETS = { nu: 'nu', number: 'nu', rnu: 'rnu', relativenumber: 'rnu', ic: 'ic', ignorecase: 'ic', scs: 'scs', smartcase: 'scs', et: 'et', expandtab: 'et', ai: 'ai', autoindent: 'ai', si: 'ai', smartindent: 'ai', cindent: 'ai', list: 'list', hls: 'hls', hlsearch: 'hls', ws: 'ws', wrapscan: 'ws', paste: 'paste', is: null, incsearch: null, wrap: null, ruler: null, ru: null, sc: null, showcmd: null, smd: null, showmode: null, cul: null, cursorline: null, spell: null, compatible: null, cp: null, magic: null, bin: null, ro: null, readonly: null, ml: null, modeline: null, sm: null, showmatch: null, bk: null, backup: null, wb: null, swf: null, swapfile: null, lbr: null, linebreak: null, title: null, sta: null, smarttab: null };
+    const NUMSETS = { ts: 'ts', tabstop: 'ts', sw: 'sw', shiftwidth: 'sw', sts: null, softtabstop: null, tw: null, textwidth: null, so: null, scrolloff: null, ls: null, laststatus: null, nuw: null, numberwidth: null, history: null, hi: null };
+    const doSet = (arg) => {
+      if (!arg.trim()) { say(''); return; }
+      const msgs = [];
+      for (const tok of arg.trim().split(/\s+/)) {
+        let m;
+        if ((m = /^(\w+)\s*([+^-]?=|:)\s*(.*)$/.exec(tok))) {
+          const key = m[1];
+          if (key in NUMSETS) { const v = parseInt(m[3], 10); if (isNaN(v)) { say(`E521: Number required after =: ${tok}`, true); return; } if (NUMSETS[key]) { set[NUMSETS[key]] = v || 8; if (NUMSETS[key] === 'ts') ta.style.tabSize = String(set.ts); } continue; }
+          if (/^(syntax|syn|filetype|ft|background|bg|encoding|enc|fileencoding|fenc|fileformat|ff|mouse|clipboard|backspace|bs|whichwrap|ww|cpoptions|cpo|shell|sh|viminfo|vi|statusline|stl|colorcolumn|cc|iskeyword|isk|matchpairs|mps|virtualedit|ve|selection|sel|listchars|lcs|undolevels|ul|guicursor|gcr|t_Co)$/.test(key)) continue;
+          say(`E518: Unknown option: ${key}`, true); return;
+        }
+        m = /^(no|inv)?(\w+)(!|\?|&)?$/.exec(tok);
+        if (!m) { say(`E518: Unknown option: ${tok}`, true); return; }
+        const neg = m[1] === 'no', inv = m[1] === 'inv' || m[3] === '!', q = m[3] === '?';
+        const key = m[2];
+        if (key === 'all') { msgs.push(`--- Options ---\n  ${set.nu ? '' : 'no'}number  ${set.ic ? '' : 'no'}ignorecase  ${set.ai ? '' : 'no'}autoindent  ${set.et ? '' : 'no'}expandtab  tabstop=${set.ts}  shiftwidth=${set.sw}`); continue; }
+        if (key in NUMSETS) { if (NUMSETS[key]) msgs.push(`  ${key}=${set[NUMSETS[key]]}`); else msgs.push(`  ${key}=0`); continue; }
+        if (!(key in SETS)) { say(`E518: Unknown option: ${tok}`, true); return; }
+        const sk = SETS[key];
+        if (!sk) continue;
+        if (q) { msgs.push(`  ${set[sk] ? '' : 'no'}${key}`); continue; }
+        set[sk] = inv ? !set[sk] : !neg;
+      }
+      say(msgs.join(' '));
+    };
+    const exCmd = (rest, l1, l2, ranged, zero) => {
+      let m;
+      if ((m = /^s(?:u(?:b(?:s(?:t(?:i(?:t(?:u(?:t(?:e)?)?)?)?)?)?)?)?)?([^\w\s"|\\])(.*)$/.exec(rest))) {
+        const d = m[1]; const parts = splitDelim(m[2], d);
+        const pat = parts[0]; const rep = parts.length > 1 ? parts[1] : '';
+        const tail = parts.length > 2 ? parts[2] : '';
+        const fm = /^([&cegiInp#lr]*)\s*(\d*)/.exec(tail);
+        let flags = fm[1]; if (flags.startsWith('&') && lastSub) flags = lastSub.flags + flags.slice(1);
+        if (flags.includes('c')) flags = flags.replace(/c/g, '');
+        substitute(pat, rep, flags, l1, l2, fm[2] ? +fm[2] : 0);
+        if (lastSub) lastSub.d = d;
+        return;
+      }
+      if (/^(s|&|&&|~)$/.test(rest) || /^s\s+\d+$/.test(rest) || /^&&?[gic]*$/.test(rest)) {
+        if (!lastSub) { say('E35: No previous regular expression', true); return; }
+        substitute(rest === '~' ? lastSearch : lastSub.pat, lastSub.rep, rest.startsWith('&&') ? lastSub.flags : rest.replace(/^&|^s/, '').replace(/\s*\d+$/, ''), l1, l2, 0); return;
+      }
+      if ((m = /^(g|gl|glo|glob|globa|global|v|vg|vgl|vglo|vglob|vgloba|vglobal)(!?)\s*([^\w\s"|\\])(.*)$/.exec(rest))) {
+        const inv = m[1].startsWith('v') || m[2] === '!';
+        const parts = splitDelim(m[4], m[3]);
+        const pat = parts[0] || lastSearch; let sub = (parts.slice(1).join(m[3]) || 'p').trim();
+        const re0 = vimRe(pat); if (!re0) { say(`E486: Pattern not found: ${pat}`, true); return; }
+        const re = new RegExp(re0.source, re0.flags.replace('g', ''));
+        if (!ranged) { l1 = 1; l2 = nLines(); }
+        const hits = []; for (let L = l1; L <= l2; L++) if (re.test(lineText(L)) !== inv) hits.push(L);
+        lastSearch = pat;
+        if (!hits.length) { say(inv ? `Pattern found in every line: ${pat}` : `Pattern not found: ${pat}`, !inv); return; }
+        snap(); const was = replaying; replaying = true;
+        try {
+          let sm;
+          if (/^d(e(l(e(t(e)?)?)?)?)?$/.test(sub)) { for (let k = hits.length - 1; k >= 0; k--) delLines(hits[k], hits[k]); cur = fnb(sol(Math.min(hits[0], nLines()))); report(hits.length, 'fewer lines'); }
+          else if (/^s/.test(sub) || /^normal?\s/.test(sub) || /^norm\s/.test(sub) || /^[<>]+$/.test(sub) || /^j(oin)?$/.test(sub)) { for (let k = hits.length - 1; k >= 0; k--) { const saveSay = msgEl.textContent; exCmd(sub, hits[k], hits[k], true); void saveSay; } }
+          else if ((sm = /^m(?:ove?)?\s*0$/.exec(sub))) { for (const L of hits) { const t = delLines(L, L); putAbove(1, t); } cur = 0; }
+          else if (/^(p|pr|print|nu|number|#|l|list)$/.test(sub)) { say(lineText(hits[hits.length - 1])); }
+          else if (/^(y|ya|yank)\s*([A-Za-z])?$/.test(sub)) { const rg = /([A-Za-z])$/.exec(sub); setReg(rg ? rg[1] : null, hits.map((L) => lineText(L) + '\n').join(''), 'l', null, true); }
+          else { say(`E492: Not supported with :g in the browser lab: ${sub}`, true); }
+        } finally { replaying = was; }
+        return;
+      }
+      if ((m = /^([<>]+)\s*(\d*)$/.exec(rest))) { snap(); if (m[2]) { l1 = l2; l2 = Math.min(nLines(), l1 + +m[2] - 1); } shiftLines(l1, l2, m[1][0] === '>' ? 1 : -1, m[1].length); cur = fnb(sol(l2)); report(l2 - l1 + 1, `lines ${m[1][0]}ed ${m[1].length} time${m[1].length > 1 ? 's' : ''}`); return; }
+      if (rest[0] === '!' || /^r(ead)?\s*!/.test(rest) || /^w(rite)?\s*!/.test(rest)) { say('Running shell commands from vim is not available in the browser lab; save, quit and run the command', true); return; }
+      m = /^([a-zA-Z]+|[&~#=@*])(!?)\s*([\s\S]*)$/.exec(rest);
+      if (!m) { say(`E492: Not an editor command: ${rest}`, true); return; }
+      const cmdName = m[1], bang = !!m[2]; const arg = m[3].trim();
+      const is = (full, min) => cmdName.length >= min && full.startsWith(cmdName);
+      if (is('write', 1) || cmdName === 'w') { if (/^>>/.test(arg)) { say('E494: Use w or w>>: appending is not available in the browser lab', true); return; } doWrite(bang, arg, l1, l2, ranged); return; }
+      if (is('wq', 2) || cmdName === 'wq') { if (doWrite(bang, arg, l1, l2, ranged)) ed.close(written); return; }
+      if (is('xit', 1) || is('exit', 3)) { if (V() !== saved || written == null && opts.isNew && V().length) { if (!doWrite(bang, arg, l1, l2, ranged)) return; } ed.close(written); return; }
+      if (is('update', 2)) { if (V() !== saved) doWrite(bang, arg, l1, l2, ranged); return; }
+      if (is('wall', 2)) { if (V() !== saved) doWrite(bang, '', l1, l2, false); return; }
+      if (is('wqall', 3) || is('xall', 2) || cmdName === 'xa' || cmdName === 'wqa') { if (V() !== saved && !doWrite(bang, '', l1, l2, false)) return; ed.close(written); return; }
+      if (is('quit', 1) || is('qall', 2) || is('quitall', 5) || cmdName === 'qa' || cmdName === 'cq') { quit(bang || cmdName === 'cq'); return; }
+      if (is('edit', 1)) {
+        if (!arg || arg === '%') { if (!bang && V() !== saved) { say('E37: No write since last change (add ! to override)', true); return; } snap(); ta.value = saved; cur = clampN(Math.min(cur, V().length)); say(`"${name}" ${fileInfo()}`); return; }
+        say('E37: Opening another file is not available here; save, quit and run vim with the other file', true); return;
+      }
+      if (is('saveas', 3)) { doWrite(bang, arg, l1, l2, false); return; }
+      if (is('read', 1)) {
+        if (!arg) { say('E32: No file name', true); return; }
+        const r = opts.read ? opts.read(arg) : { error: `E484: Can't open file ${arg}` };
+        if (r.error) { say(r.error, true); return; }
+        snap(); const text = r.text.endsWith('\n') ? r.text : r.text + '\n';
+        const at = zero ? putAbove(1, text) : putBelow(l2, text);
+        cur = fnb(at); say(`"${arg}" ${text.split('\n').length - 1}L, ${bytes(text)}B`); return;
+      }
+      if (is('delete', 1)) { const mm = /^([a-zA-Z"_])?\s*(\d*)$/.exec(arg) || []; if (mm[2]) { l1 = l2; l2 = Math.min(nLines(), l1 + +mm[2] - 1); } snap(); setReg(mm[1] || null, delLines(l1, l2), 'l'); cur = fnb(sol(Math.min(l1, nLines()))); report(l2 - l1 + 1, 'fewer lines'); return; }
+      if (is('yank', 1)) { const mm = /^([a-zA-Z"_])?\s*(\d*)$/.exec(arg) || []; if (mm[2]) { l1 = l2; l2 = Math.min(nLines(), l1 + +mm[2] - 1); } setReg(mm[1] || null, linesText(l1, l2), 'l', null, true); report(l2 - l1 + 1, 'lines yanked'); return; }
+      if (is('put', 2)) { const R = regs[arg || '"']; if (!R) { say(`E353: Nothing in register ${arg || '"'}`, true); return; } snap(); const text = R.type === 'l' ? R.text : R.text + '\n'; const at = bang || zero ? putAbove(l2, text) : putBelow(l2, text); cur = fnb(at); return; }
+      if (is('move', 1)) { const dest = arg === '0' ? 0 : arg === '$' ? nLines() : parseInt(arg, 10); if (isNaN(dest) && arg !== '0') { say('E14: Invalid address', true); return; } if (dest >= l1 && dest < l2) { say('E134: Cannot move a range of lines into itself', true); return; } snap(); const t = delLines(l1, l2); const k = l2 - l1 + 1; const d = dest > l2 ? dest - k : dest; const at = d <= 0 ? putAbove(1, t) : putBelow(d, t); cur = fnb(sol(lineOf(at) + k - 1)); report(k, 'lines moved'); return; }
+      if (is('copy', 2) || cmdName === 't') { const dest = arg === '$' ? nLines() : arg === '.' ? lineOf(cur) : parseInt(arg, 10); if (isNaN(dest)) { say('E14: Invalid address', true); return; } snap(); const t = linesText(l1, l2); const at = dest <= 0 ? putAbove(1, t) : putBelow(dest, t); cur = fnb(sol(lineOf(at) + (l2 - l1))); return; }
+      if (is('join', 1)) { snap(); if (!ranged || l1 === l2) l2 = l1 + 1; if (!joinLines(l1, l2, !bang)) { undo.pop(); } return; }
+      if (is('normal', 4)) {
+        if (!arg) return;
+        snap(); const was = replaying; replaying = true;
+        try {
+          for (let L = l1; L <= l2 && L <= nLines(); L++) {
+            mode = 'normal'; cur = sol(L); ta.setSelectionRange(cur, cur); kb = [];
+            for (const ch of arg) { if (mode === 'insert' || mode === 'replace') { if (mode === 'replace') replaceChar(ch); else { const q = ta.selectionStart; replace(q, q, ch); ta.setSelectionRange(q + 1, q + 1); } } else feed(ch); if (closed) return; }
+            if (mode === 'insert' || mode === 'replace') leaveInsert();
+            if (isVis()) exitVisual();
+            kb = [];
+          }
+        } finally { replaying = was; }
+        return;
+      }
+      if (is('set', 2) || is('setlocal', 4) || is('setglobal', 4)) { doSet(arg); return; }
+      if (is('nohlsearch', 3)) { say(''); return; }
+      if (is('sort', 3)) {
+        if (!ranged) { l1 = 1; l2 = nLines(); }
+        snap(); let lines = []; for (let L = l1; L <= l2; L++) lines.push(lineText(L));
+        const ic = arg.includes('i'), num = arg.includes('n'), uniq = arg.includes('u');
+        const key = (x) => (num ? parseFloat((/-?\d+(\.\d+)?/.exec(x) || ['-Infinity'])[0]) : ic ? x.toLowerCase() : x);
+        lines.sort((a, b) => { const ka = key(a), kb2 = key(b); return ka < kb2 ? -1 : ka > kb2 ? 1 : 0; });
+        if (bang) lines.reverse();
+        if (uniq) lines = lines.filter((x, j) => j === 0 || (ic ? x.toLowerCase() !== lines[j - 1].toLowerCase() : x !== lines[j - 1]));
+        const a = sol(l1), b = le(sol(l2)); replace(a, b, lines.join('\n'));
+        const removed = l2 - l1 + 1 - lines.length; if (removed >= 3) say(`${removed} fewer lines`);
+        cur = a; return;
+      }
+      if (is('undo', 1)) { doUndo(1); return; }
+      if (is('redo', 3)) { doRedo(1); return; }
+      if (is('file', 1)) { runNormal({ k: '<C-g>' }, 1, false, []); return; }
+      if (is('help', 1)) { say('Help files are not installed in the browser lab. Use :q to leave vim, then run man vim or vimtutor on your own system.'); return; }
+      if (is('mark', 2) || cmdName === 'k') { if (/^[a-zA-Z]$/.test(arg)) marks[arg] = { line: l2, col: 0 }; return; }
+      if (is('registers', 3) || is('display', 2)) { say(Object.keys(regs).filter((r) => r !== '~tmp').map((r) => `"${r}  ${regs[r].text.replace(/\n/g, '^J').slice(0, 40)}`).join('   ') || 'Type Name Content'); return; }
+      if (is('marks', 5)) { say(Object.keys(marks).map((k) => `${k} ${marks[k].line}`).join('   ')); return; }
+      if (cmdName === '=') { say(String(ranged ? l2 : nLines())); return; }
+      if (/^(syntax|syn|filetype|filet|colorscheme|colo|highlight|hi|map|nmap|vmap|imap|noremap|nnoremap|inoremap|vnoremap|unmap|let|source|so|redraw|redr|abbreviate|ab|autocmd|au|echo|ec|language|lan|nohl|redrawstatus|ve|version|messages|mes|pwd|pw|cd)$/.test(cmdName)) {
+        if (/^(version|ve)$/.test(cmdName)) say('VIM - Vi IMproved 9.1 (2024 Jan 02, compiled for the browser lab)');
+        else if (/^(pwd|pw)$/.test(cmdName)) say(opts.cwd || '/');
+        else say('');
+        return;
+      }
+      if (is('next', 1) || is('previous', 4) || is('Next', 1) || is('buffer', 1) || is('bnext', 2) || is('split', 2) || is('vsplit', 2) || is('tabnew', 4) || is('new', 3) || is('only', 2) || is('close', 3)) { say('Windows, buffers and tabs are not available in the browser lab', true); return; }
+      say(`E492: Not an editor command: ${rest}`, true);
+    };
+
+    // ---- keyboard ----
+    const tokOf = (e) => {
+      const k = e.key;
+      if (e.ctrlKey && !e.altKey && k.length === 1) return '<C-' + (k === '[' ? '[' : k.toLowerCase()) + '>';
+      const map = { Escape: '<Esc>', Enter: '<CR>', Backspace: '<BS>', Tab: '<Tab>', ArrowLeft: '<Left>', ArrowRight: '<Right>', ArrowUp: '<Up>', ArrowDown: '<Down>', Home: '<Home>', End: '<End>', Delete: '<Del>', PageUp: '<PageUp>', PageDown: '<PageDown>', Insert: '<Insert>' };
+      if (map[k]) return map[k];
+      if (k.length === 1) return k;
+      return null;
+    };
+    ta.addEventListener('keydown', (e) => {
+      if (closed || e.isComposing || e.key === 'Unidentified' || e.key === 'Process') return;
+      if (e.metaKey) return;
+      const t = tokOf(e);
+      if (!t) return;
+      if (mode === 'insert' || mode === 'replace') { if (insertKey(t)) e.preventDefault(); return; }
+      e.preventDefault();
+      if (t === '<C-[>') { feed('<Esc>'); return; }
+      feed(t);
+    });
+    ta.addEventListener('beforeinput', (e) => {
+      if (closed) return;
+      if (mode === 'insert') return;
+      if (mode === 'replace' && e.inputType === 'insertText' && e.data) { e.preventDefault(); for (const ch of e.data) replaceChar(ch); afterInput(); return; }
+      if (mode === 'replace') return;
+      e.preventDefault();
+      if (e.inputType === 'deleteContentBackward') { feed('<BS>'); return; }
+      const d = e.data || (e.inputType === 'insertLineBreak' ? '\n' : '');
+      for (const ch of d) {
+        if (cmdInput) { cmdInput.value += ch; continue; }
+        if (mode === 'insert') { const q = ta.selectionStart; ta.setRangeText(ch === '\n' ? '\n' : ch, q, ta.selectionEnd, 'end'); continue; }
+        if (mode === 'replace') { replaceChar(ch); continue; }
+        feed(ch === '\n' ? '<CR>' : ch);
+      }
+      if (mode === 'insert' || mode === 'replace') afterInput();
+    });
+    ta.addEventListener('input', () => { if (mode === 'insert' || mode === 'replace') afterInput(); });
+    ta.addEventListener('keyup', () => { if (mode === 'insert' || mode === 'replace') afterInput(); });
+    ta.addEventListener('paste', (e) => { if (mode !== 'insert') e.preventDefault(); });
+    ta.addEventListener('mouseup', () => {
+      if (mode === 'normal' && ta.selectionEnd === ta.selectionStart) { cur = clampN(ta.selectionStart); render(); }
+      else if (mode === 'insert') afterInput();
+      else if (isVis()) { const p = ta.selectionStart === ta.selectionEnd ? ta.selectionStart : (ta.selectionDirection === 'backward' ? ta.selectionStart : ta.selectionEnd - 1); exitVisual(); cur = clampN(p); render(); }
+    });
+    ta.addEventListener('scroll', () => { paintLayer(); if (!gut.hidden) gut.scrollTop = ta.scrollTop; ruler(); });
+
+    // ---- start ----
+    const startLine = opts.line === '$' ? nLines() : opts.line ? Math.max(1, Math.min(nLines(), opts.line)) : 1;
+    cur = fnb(sol(startLine));
+    if (opts.search) { const r = findMatch(opts.search, 0, 1, true); if (r) cur = clampN(r.to); lastSearch = opts.search; }
+    const noeol = content.length && !content.endsWith('\n') && !opts.isNew;
+    if (opts.isNew) say(`"${name}" [New]`);
+    else say(`"${name}"${opts.readonly ? ' [readonly]' : ''}${noeol ? ' [noeol]' : ''} ${fileInfo()}`);
+    setTimeout(() => { if (closed) return; ta.focus(); render(); }, 0);
   }
 
   // ---------------- persistence ----------------
@@ -15703,6 +17131,13 @@ return Object.assign(RHSIM_API, { CMDS, BUILTINS, SIMHOOKS });
     return out;
   }
   var MODS = parse($("#dsl-modules").textContent);
+  // Feed the Command flags tables to the browser lab's man pages.
+  (function feedMan() {
+    var FM = {};
+    MODS.forEach(function (m) { m.cmds.forEach(function (c) { var w = c.cmd.trim().split(/\s+/); var k = w[0]; var f = w.slice(1).concat(c.flag ? [c.flag] : []).join(" ").trim(); FM[k] = FM[k] || []; if (!FM[k].some(function (x) { return x[0] === f; })) FM[k].push([f || k, c.meaning]); }); });
+    var set = function () { if (typeof RHSim !== "undefined" && RHSim.SIMHOOKS) { RHSim.SIMHOOKS.manFlags = function (n) { return FM[n] || []; }; return true; } return false; };
+    if (!set()) window.addEventListener("load", set);
+  })();
   var EXAMS = parse($("#dsl-exams-1").textContent + "\n" + $("#dsl-exams-2").textContent);
   EXAMS.forEach(function (ex) { ex.total = ex.items.reduce(function (a, t) { return a + t.pts; }, 0); });
 

@@ -943,3 +943,61 @@ const GPG_KEYS = ['gpg-pubkey-fd431d51-4ae0493b', 'gpg-pubkey-5a6340b3-6229229e'
     return 0;
   });
 }
+
+
+// ---------- pager: man, less, more, and long systemctl / journalctl output ----------
+function captureRun(fn, c) {
+  const buf = [];
+  const w = { write: (x) => buf.push(x), get isTTY() { return true; } };
+  const c2 = Object.assign({}, c, { stdout: w, io: Object.assign({}, c.io, { stdout: w }), out: (x) => buf.push(x) });
+  return Promise.resolve(fn(c2)).then((rc) => ({ rc, text: buf.join('') }));
+}
+function canPage(c) { return !!(c.stdout && c.stdout.isTTY && c.term && c.term.page); }
+async function pageText(c, text, o) {
+  if (!text) return;
+  if (o.quitIfOne && text.replace(/\n$/, '').split('\n').length <= c.term.rows()) { c.out(text); return; }
+  await c.term.page(text, o);
+}
+{
+  const man0 = CMDS.man;
+  cmd('man', async (c) => {
+    const a = c.args.slice(1);
+    if (!canPage(c) || a[0] === '-k' || a[0] === '-f' || !a.length) return man0(c);
+    const r = await captureRun(man0, c);
+    if (r.rc !== 0 || !r.text) { c.out(r.text); return r.rc; }
+    const name = /^\d$/.test(a[0]) ? a[1] : a[0];
+    const sec = (/\((\d)\)/.exec(r.text.split('\n')[0]) || [0, 1])[1];
+    await c.term.page(r.text, { man: `${name}(${sec})` });
+    return 0;
+  });
+  const less0 = CMDS.less;
+  const pagerCmd = (prog) => async (c) => {
+    const files = c.args.slice(1).filter((x) => !x.startsWith('-') && !x.startsWith('+'));
+    if (!canPage(c)) return less0(c);
+    if (!files.length && c.stdin.isTTY) return c.fail(prog === 'less' ? 'Missing filename ("less --help" for help)' : 'usage: more [options] <file>...');
+    const r = await captureRun(less0, c);
+    if (!r.text) return r.rc;
+    if (prog === 'more') await pageText(c, r.text, { more: true, quitIfOne: true, keep: true });
+    else await c.term.page(r.text, { name: files.length === 1 ? files[0] : null });
+    return r.rc;
+  };
+  cmd('less', pagerCmd('less'));
+  cmd('more', pagerCmd('more'));
+  const jc0 = CMDS.journalctl;
+  cmd('journalctl', async (c) => {
+    const a = c.args.slice(1);
+    if (!canPage(c) || a.some((x) => /^(-f|--follow|--no-pager|--list-boots|--vacuum|--disk-usage|--flush|--rotate|--verify)/.test(x) || /^-[a-zA-Z]*f/.test(x) && !x.startsWith('--'))) return jc0(c);
+    const r = await captureRun(jc0, c);
+    await pageText(c, r.text, { quitIfOne: true, keep: true, name: null });
+    return r.rc;
+  });
+  const sc0 = CMDS.systemctl;
+  cmd('systemctl', async (c) => {
+    const a = c.args.slice(1);
+    const verb = a.find((x) => !x.startsWith('-')) || 'list-units';
+    if (!canPage(c) || a.includes('--no-pager') || !/^(status|list-units|list-unit-files|list-timers|list-dependencies|list-sockets|cat|show|help)$/.test(verb)) return sc0(c);
+    const r = await captureRun(sc0, c);
+    await pageText(c, r.text, { quitIfOne: true, keep: true });
+    return r.rc;
+  });
+}

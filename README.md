@@ -15,7 +15,10 @@ The browser lab is a RHEL 10 simulator written in plain JavaScript. It has no se
 
 | Area | What it covers |
 |---|---|
-| Shell | A bash-compatible interpreter: pipes, redirection, here-docs, variables, functions, loops, `[[ ]]`, arithmetic, globbing, history and tab completion |
+| Shell | A bash-compatible interpreter: pipes, redirection, here-docs, variables, functions, loops, `[[ ]]`, arithmetic and globbing. History expansion (`!!`, `!$`, `!n`, `!str`, `^old^new`, `:h`/`:t`/`:s` modifiers) and readline keys (Ctrl-R search, Ctrl-A/E/U/K/W/Y, Alt-B/F/D, Esc-.) |
+| Tab completion | Files and directories, `$VARS` and `~user`, plus arguments for `systemctl`, `firewall-cmd`, `nmcli`, `dnf`, `semanage`, `setsebool`, `tuned-adm`, `journalctl`, user and group commands and `man` |
+| Editors | vim with normal, insert, replace, visual, visual line and visual block modes; counts, registers, operators, text objects, `.` repeat, undo/redo, marks, search, `:s`, `:g`, ranges, `:set nu`/`rnu`/`et`/`ts`/`sw`, `:sort` and `:normal`. nano is also available |
+| Pager | `man`, `less` and `more` open in a less-style pager (space, b, j/k, g/G, `/search`, n/N, q). Long `systemctl` and `journalctl` output is paged as on a real terminal. Man pages list the flags from the Command flags tab |
 | Files | A POSIX file system with modes, ACLs, SELinux contexts, links, `find`, `grep`, `sed`, `awk`, `tar` and more |
 | Users | `useradd`, `usermod`, `chage`, `passwd`, `sudo`, `su`, password hashing and `/etc/login.defs` |
 | Services | systemd units, targets, timers, `journalctl`, cron and at, tuned, chrony |
