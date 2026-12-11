@@ -1023,6 +1023,7 @@ cmd('file', async (c) => {
     else {
       const d = n.d || '';
       if (d.startsWith(STUB)) t = 'ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, stripped';
+      else if (d.startsWith('\xed\xab\xee\xdb')) { const m = /RPM:([^:\n]+):([^:\n]+):/.exec(d); t = `RPM v3.0 bin i386/x86_64 ${m ? m[1] + '-' + m[2] : ''}`; }
       else if (d.startsWith('\x1f\x8b')) t = 'gzip compressed data, from Unix';
       else if (d.startsWith('BZh9')) t = 'bzip2 compressed data, block size = 900k';
       else if (d.startsWith('\xfd7zXZ')) t = 'XZ compressed data, checksum CRC64';
@@ -1569,6 +1570,10 @@ cmd('tar', async (c) => {
   const comp = o.z || o.gzip ? 'gz' : o.j || o.bzip2 ? 'bz2' : o.J || o.xz ? 'xz' : (o['auto-compress'] || o.a) && file ? (/\.t?gz$|\.tgz$/.test(file) ? 'gz' : /\.bz2$/.test(file) ? 'bz2' : /\.xz$/.test(file) ? 'xz' : null) : null;
   const P = c.P;
   const verbose = o.v;
+  if (comp) {
+    const prog = { gz: 'gzip', bz2: 'bzip2', xz: 'xz' }[comp];
+    if (!tryResolve(P, '/usr/bin/' + prog)) return c.fail(`tar (child): ${prog}: Cannot exec: No such file or directory\ntar (child): Error is not recoverable: exiting now\ntar: Child returned status 2\ntar: Error is not recoverable: exiting now`, 2);
+  }
   if (mode === 'c') {
     if (!file) return c.fail('tar: Refusing to write archive contents to terminal (missing -f option?)\ntar: Error is not recoverable: exiting now', 2);
     if (!rest.length) return c.fail('tar: Cowardly refusing to create an empty archive\nTry \'tar --help\' or \'tar --usage\' for more information.', 2);
@@ -1645,6 +1650,12 @@ cmd('tar', async (c) => {
   return rc;
 });
 cmd('gzip gunzip zcat bzip2 bunzip2 bzcat xz unxz xzcat', async (c) => {
+  if (c.args.includes('--version') || c.args.includes('-V')) {
+    const p0 = c.prog;
+    if (/bz/.test(p0)) { c.err('bzip2, a block-sorting file compressor.  Version 1.0.8, 13-Jul-2019.\n   \n   Copyright (C) 1996-2019 by Julian Seward.\n'); return 0; }
+    if (/xz/.test(p0)) { c.out('xz (XZ Utils) 5.6.2\nliblzma 5.6.2\n'); return 0; }
+    c.out('gzip 1.13\nCopyright (C) 2023 Free Software Foundation, Inc.\n'); return 0;
+  }
   const prog = c.prog;
   const kind = /^(gzip|gunzip|zcat)$/.test(prog) ? 'gz' : /bz/.test(prog) ? 'bz2' : 'xz';
   const ext = { gz: '.gz', bz2: '.bz2', xz: '.xz' }[kind];

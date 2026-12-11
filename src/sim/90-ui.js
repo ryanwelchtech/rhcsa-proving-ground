@@ -1707,13 +1707,14 @@
   Lab.prototype.saveSoon = function () { clearTimeout(this.saveT); this.saveT = setTimeout(() => this.save(), 800); };
   Lab.prototype.save = async function () {
     if (!this.W) return;
+    this.saveSession();
     try { await DB.set(slot(this.session.examId), { session: this.session, world: JSON.parse(JSON.stringify(this.W)), at: Date.now() }); } catch (e) { /* ignore */ }
   };
   Lab.prototype.saveSession = function () { try { localStorage.setItem('rhpg:labsession', JSON.stringify(this.session)); } catch (e) { /* ignore */ } };
 
   Lab.prototype.mount = async function (examId) {
     const want = examId == null ? null : +examId;
-    if (this.W && this.session && this.session.examId === want) { this.renderSide(); this.showNode(this.cur); return; }
+    if (this.W && this.session && this.session.examId === want) { this.applyPrefer(); this.renderSide(); this.showNode(this.cur); return; }
     if (this.W) { await this.save(); await this.stopConsoles(); this.W = null; }
     this.renderShell();
     this.session = { examId: want, mode: 'untimed', elapsed: 0, startedAt: want != null ? Date.now() : null, finished: false, result: null };
@@ -1723,11 +1724,13 @@
     if (saved && saved.world && saved.session && saved.session.examId === want) {
       this.session = saved.session;
       this.W = RHSim.attachWorld(saved.world);
+      this.applyPrefer();
       this.renderSide();
       this.startConsoles(true);
       return;
     }
     await this.fresh(want);
+    this.applyPrefer();
   };
   Lab.prototype.fresh = async function (examId) {
     await this.stopConsoles();
@@ -2057,9 +2060,23 @@
   };
 
   let LAB = null;
+  let PREFER = null;
+  // A mode picked on the Mock exams page carries into the lab, unless a timed run is already under way there.
+  Lab.prototype.applyPrefer = function () {
+    const p = PREFER; PREFER = null;
+    const s = this.session; if (!p || !s || s.examId !== p.examId || s.mode === p.mode) return;
+    if (s.mode === 'timed' && (s.startedAt || s.elapsed) && !s.finished) return;
+    this.setMode(p.mode);
+  };
   window.RHLab = {
     mount(root, examId, cfg) { if (!LAB || LAB.root !== root) LAB = new Lab(root, cfg); else LAB.cfg = cfg; return LAB.mount(examId); },
     active() { return LAB && LAB.session ? LAB.session.examId : undefined; },
+    preferMode(examId, mode) { PREFER = { examId: +examId, mode }; },
+    lockedExam() {
+      let s = LAB && LAB.session;
+      if (!s) { try { s = JSON.parse(localStorage.getItem('rhpg:labsession') || 'null'); } catch (e) { s = null; } }
+      return s && s.examId != null && s.mode === 'timed' && !s.finished && (s.startedAt || s.elapsed) ? s.examId : null;
+    },
     focus() { if (LAB) LAB.showNode(LAB.cur); },
     paste(node, text) {
       if (!LAB || !LAB.W) return false;

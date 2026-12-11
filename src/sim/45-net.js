@@ -523,6 +523,8 @@ function repoServe(path) {
   if (m) {
     const sub = m[2] || '/';
     if (sub === '/repodata/repomd.xml') return { code: 200, body: `<?xml version="1.0" encoding="UTF-8"?>\n<repomd xmlns="http://linux.duke.edu/metadata/repo"><revision>1747000000</revision><data type="primary"><location href="repodata/primary.xml.gz"/></data></repomd>\n`, server: 'SimpleHTTP/0.6 Python/3.12.7' };
+    if (sub === '/Packages/' || sub === '/Packages') return { code: 200, body: `<html><body><h1>Directory listing for /${m[1]}/Packages/</h1><hr><ul>${Object.keys(PKGS).filter((n) => PKGS[n].repo === m[1]).sort().map((n) => `<li><a href="${nevra(n)}.rpm">${nevra(n)}.rpm</a></li>`).join('')}</ul><hr></body></html>\n`, server: 'SimpleHTTP/0.6 Python/3.12.7' };
+    if (/^\/Packages\/[^/]+\.rpm$/.test(sub)) { const n = pkgFromRpmName(sub); if (n && PKGS[n].repo === m[1]) return { code: 200, body: rpmBlob(n), server: 'SimpleHTTP/0.6 Python/3.12.7' }; return { code: 404, body: '<html><head><title>Error response</title></head><body><h1>Error response</h1><p>Error code: 404</p><p>Message: File not found.</p></body></html>\n', server: 'SimpleHTTP/0.6 Python/3.12.7' }; }
     if (sub === '/' || sub === '/Packages/' || sub === '/repodata/') return { code: 200, body: `<html><body><h1>Directory listing for /${m[1]}${sub}</h1><ul><li><a href="Packages/">Packages/</a></li><li><a href="repodata/">repodata/</a></li></ul></body></html>\n`, server: 'SimpleHTTP/0.6 Python/3.12.7' };
     if (/^\/Packages\//.test(sub)) return { code: 200, body: '\xed\xab\xee\xdb RPM binary', server: 'SimpleHTTP/0.6 Python/3.12.7' };
   }
@@ -1155,6 +1157,32 @@ function repoProbe(c, r) {
   return { ok: true, stream: which[1] };
 }
 function resolveDeps(names) { const out = []; const seen = new Set(); const add = (n) => { if (seen.has(n)) return; seen.add(n); const p = PKGS[n]; if (!p) return; for (const d of p.deps) add(d); out.push(n); }; for (const n of names) add(n); return out; }
+const RPM_MAGIC = '\xed\xab\xee\xdb';
+function rpmBlob(n) { return `${RPM_MAGIC}\x03\x00\x00\x01RPM:${n}:${PKGS[n].ver}:${PKGS[n].arch}\n`; }
+function pkgFromRpmName(file) {
+  const b = basename(String(file).replace(/[?#].*$/, ''));
+  for (const n in PKGS) if (b === nevra(n) + '.rpm') return n;
+  const m = /^(.+?)-\d[^-]*-[^-]+\.(x86_64|noarch|aarch64|i686)\.rpm$/.exec(b);
+  return m && PKGS[m[1]] ? m[1] : null;
+}
+function rpmFromData(d, path) {
+  if (!d || !d.startsWith(RPM_MAGIC)) return null;
+  const m = /RPM:([^:\n]+):/.exec(d);
+  return m && PKGS[m[1]] ? m[1] : pkgFromRpmName(path);
+}
+// Read a package file from disk or a URL. Returns { name } or { err }.
+function loadRpm(c, spec) {
+  if (/^https?:\/\//.test(spec)) {
+    const g = httpGet(c, spec);
+    if (g.err) return { err: g.err, url: true };
+    if (g.code !== 200) return { err: `Status code: ${g.code} for ${spec}`, url: true };
+    const n = rpmFromData(g.body, spec); return n ? { name: n } : { err: `${spec}: not an rpm package` };
+  }
+  const r = tryResolve(c.P, spec);
+  if (!r) return { err: `open of ${spec} failed: No such file or directory`, missing: true };
+  let d; try { d = readFile(c.P, spec); } catch (e) { return { err: `open of ${spec} failed: Permission denied` }; }
+  const n = rpmFromData(d, spec); return n ? { name: n } : { err: `${spec} is not an RPM package` };
+}
 function pkgProvides(spec) {
   const s = spec.replace(/^\*\//, '');
   const base = basename(s);
@@ -1167,12 +1195,12 @@ async function dnfRun(c) {
   const a = c.args.slice(1);
   const h = c.h;
   const flags = new Set(); const rest = []; const kv = {};
-  for (let i = 0; i < a.length; i++) { const x = a[i]; if (x.startsWith('-')) { const m = /^--([\w-]+)=(.*)$/.exec(x); if (m) kv[m[1]] = m[2]; else if (x === '--repo' || x === '--enablerepo' || x === '--disablerepo' || x === '--repofrompath' || x === '--setopt' || x === '-x' || x === '--exclude') kv[x.replace(/^-+/, '')] = a[++i]; else flags.add(x); } else rest.push(x); }
+  for (let i = 0; i < a.length; i++) { const x = a[i]; if (x.startsWith('-')) { const m = /^--([\w-]+)=(.*)$/.exec(x); if (m) kv[m[1]] = m[2]; else if (x === '--repo' || x === '--enablerepo' || x === '--disablerepo' || x === '--repofrompath' || x === '--setopt' || x === '--destdir' || x === '--downloaddir' || x === '-x' || x === '--exclude') kv[x.replace(/^-+/, '')] = a[++i]; else flags.add(x); } else rest.push(x); }
   const yes = flags.has('-y') || flags.has('--assumeyes');
   const quiet = flags.has('-q') || flags.has('--quiet');
   const verb = rest.shift() || 'help';
   const say = (s) => { if (!quiet) c.out(s); };
-  if (['install', 'remove', 'erase', 'update', 'upgrade', 'makecache', 'groupinstall', 'reinstall', 'clean', 'config-manager'].includes(verb) && c.P.uid !== 0) return c.fail('Error: This command has to be run with superuser privileges (under the root user on most systems).');
+  if (['install', 'localinstall', 'remove', 'erase', 'update', 'upgrade', 'makecache', 'groupinstall', 'reinstall', 'clean', 'config-manager'].includes(verb) && c.P.uid !== 0) return c.fail('Error: This command has to be run with superuser privileges (under the root user on most systems).');
   if (verb === 'config-manager') {
     const sub = rest[0];
     { const ai = a.indexOf('--add-repo'); if (ai >= 0 && a[ai + 1]) kv['add-repo'] = a[ai + 1]; }
@@ -1232,23 +1260,51 @@ async function dnfRun(c) {
   };
   if (verb === 'makecache') { const s = await meta(); if (!s) return 1; say('Metadata cache created.\n'); return 0; }
   if (verb === 'check-update' || verb === 'update' || verb === 'upgrade') { const s = await meta(); if (!s) return 1; say('Dependencies resolved.\nNothing to do.\nComplete!\n'); return verb === 'check-update' ? 0 : 0; }
-  if (verb === 'install' || verb === 'reinstall' || verb === 'groupinstall' || (verb === 'group' && rest[0] === 'install')) {
+  if (verb === 'download') {
+    const dest = kv.destdir || kv.downloaddir || '.';
+    const want = rest.filter((x) => x !== dest);
+    if (!want.length) return c.fail('Error: Need to pass a list of pkgs to download');
+    const s = await meta(); if (!s) return 1;
+    let rc = 0;
+    for (const n of want) {
+      if (!PKGS[n] || !s.has(PKGS[n].repo)) { c.err(`No package ${n} available.\n`); rc = 1; continue; }
+      const file = (dest.endsWith('/') ? dest : dest + '/') + nevra(n) + '.rpm';
+      try { writeFile(c.P, file, rpmBlob(n)); } catch (e) { c.err(`Error: Cannot write ${file}: ${e.message || 'Permission denied'}\n`); rc = 1; continue; }
+      say(`${pad(nevra(n) + '.rpm', 50)} ${lpad((PKGS[n].size / 10).toFixed(0), 4)} MB/s | ${lpad(PKGS[n].size + ' kB', 7)}     00:00    \n`);
+    }
+    return rc;
+  }
+  if (verb === 'install' || verb === 'reinstall' || verb === 'groupinstall' || verb === 'localinstall' || (verb === 'group' && rest[0] === 'install')) {
     let names = verb === 'group' ? rest.slice(1) : rest;
+    const local = {};
+    for (let i = 0; i < names.length; i++) {
+      const x = names[i];
+      if (!/\.rpm$/.test(x)) continue;
+      const r = loadRpm(c, x);
+      if (r.err) {
+        if (r.url) c.err(`Error: Failed to download packages:\n  ${x}: ${r.err}\n`);
+        else if (r.missing) c.err(`Can not load RPM file: ${x}.\nCould not open: ${x}\n`);
+        else c.err(`Can not load RPM file: ${x}.\n${r.err}\n`);
+        return 1;
+      }
+      names[i] = r.name; local[r.name] = true;
+    }
     if (verb === 'groupinstall' || verb === 'group') names = names.flatMap((g) => PKGGROUPS[g.replace(/^@/, '')] || []);
     names = names.map((n) => (n.startsWith('/') || n.includes('*') ? pkgProvides(n) || n : n.replace(/^@/, '')));
     if (!names.length) return c.fail('Error: Need to pass a list of pkgs to install\n Mini usage:\n\ninstall PACKAGE...');
-    const s = await meta(); if (!s) return 1;
-    const unknown = names.filter((n) => !PKGS[n] || !s.has(PKGS[n].repo));
+    const localOnly = names.length && names.every((n) => local[n]) && resolveDeps(names).every((n) => local[n] || h.pkgs[n]);
+    const s = localOnly ? new Set() : await meta(); if (!s) return 1;
+    const unknown = names.filter((n) => !PKGS[n] || (!local[n] && !s.has(PKGS[n].repo)));
     for (const n of unknown) c.err(`No match for argument: ${n}\n`);
     if (unknown.length) { c.err(`Error: Unable to find a match: ${unknown.join(' ')}\n`); return 1; }
     const already = names.filter((n) => h.pkgs[n] && verb !== 'reinstall');
     for (const n of already) say(`Package ${nevra(n)} is already installed.\n`);
     const want = resolveDeps(names.filter((n) => !already.includes(n) || verb === 'reinstall')).filter((n) => !h.pkgs[n] || verb === 'reinstall');
-    const missingDep = want.filter((n) => !s.has(PKGS[n].repo));
+    const missingDep = want.filter((n) => !local[n] && !s.has(PKGS[n].repo));
     if (missingDep.length) { c.err(`Error: \n Problem: cannot install the best candidate for the job\n  - nothing provides ${missingDep[0]} needed by ${names[0]}\n`); return 1; }
     if (!want.length) { say('Dependencies resolved.\nNothing to do.\nComplete!\n'); return 0; }
     const main = want.filter((n) => names.includes(n)); const deps = want.filter((n) => !names.includes(n));
-    const row = (n) => ` ${pad(n, 22)} ${pad(PKGS[n].arch, 10)} ${pad(PKGS[n].ver, 24)} ${pad(PKGS[n].repo, 12)} ${lpad(PKGS[n].size + ' k', 7)}\n`;
+    const row = (n) => ` ${pad(n, 22)} ${pad(PKGS[n].arch, 10)} ${pad(PKGS[n].ver, 24)} ${pad(local[n] ? '@commandline' : PKGS[n].repo, 12)} ${lpad(PKGS[n].size + ' k', 7)}\n`;
     say(`Dependencies resolved.\n${'='.repeat(80)}\n Package                Arch       Version                  Repository      Size\n${'='.repeat(80)}\nInstalling:\n${main.map(row).join('')}${deps.length ? 'Installing dependencies:\n' + deps.map(row).join('') : ''}\nTransaction Summary\n${'='.repeat(80)}\nInstall  ${want.length} Package${want.length > 1 ? 's' : ''}\n\nTotal download size: ${want.reduce((t, n) => t + PKGS[n].size, 0)} k\nInstalled size: ${want.reduce((t, n) => t + PKGS[n].size * 3, 0)} k\n`);
     if (!yes) { if (!c.term || !c.stdin.isTTY) { c.out('Is this ok [y/N]: Operation aborted.\n'); return 1; } const ans = await c.term.readLine('Is this ok [y/N]: ', { echo: true }); if (!ans || !/^y/i.test(ans)) { c.out('Operation aborted.\n'); return 1; } }
     say(`Downloading Packages:\n${want.map((n, i) => `(${i + 1}/${want.length}): ${pad(nevra(n) + '.rpm', 50)} ${lpad((PKGS[n].size / 10).toFixed(0), 4)} MB/s | ${lpad(PKGS[n].size + ' kB', 7)}     00:00    \n`).join('')}${'-'.repeat(80)}\nTotal${' '.repeat(54)}9.1 MB/s | ${want.reduce((t, n) => t + PKGS[n].size, 0)} kB     00:00     \n`);
@@ -1256,7 +1312,7 @@ async function dnfRun(c) {
     if (gpgMissing && !flags.has('--nogpgcheck')) { c.err(`Curl error (37): Couldn't read a file:// file for ${enabled[0].gpgkey} [Couldn't open file ${enabled[0].gpgkey.slice(7)}]\nThe downloaded packages were saved in cache until the next successful transaction.\nYou can remove cached packages by executing 'dnf clean packages'.\nError: GPG check FAILED\n`); return 1; }
     if (c.term) await c.term.sleep(300);
     say(`Running transaction check\nTransaction check succeeded.\nRunning transaction test\nTransaction test succeeded.\nRunning transaction\n  Preparing        :                                                        1/1 \n${want.map((n, i) => `  Installing       : ${pad(nevra(n), 50)} ${lpad(i + 1, 3)}/${want.length} \n`).join('')}${want.map((n, i) => `  Verifying        : ${pad(nevra(n), 50)} ${lpad(i + 1, 3)}/${want.length} \n`).join('')}\nInstalled:\n${want.map((n) => `  ${nevra(n)}\n`).join('')}\nComplete!\n`);
-    for (const n of want) installPkg(h, c.W, n);
+    for (const n of want) installPkg(h, c.W, n, local[n] ? { repo: 'commandline' } : undefined);
     (h.dnfHist = h.dnfHist || []).push({ cmd: c.args.slice(1).join(' '), t: now(), act: 'Install', n: want.length });
     return 0;
   }
@@ -1293,6 +1349,54 @@ cmd('rpm rpmquery', async (c) => {
   const opts = a.filter((x) => x.startsWith('-')).join('').replace(/-/g, '');
   const names = a.filter((x) => !x.startsWith('-'));
   if (a.includes('--import')) return 0;
+  const inst = !q && /[iUF]/.test(opts) && !a.includes('--import');
+  const erase = !q && (opts.includes('e') || a.includes('--erase')) && !inst;
+  if ((inst || erase) && c.P.uid !== 0) return c.fail("error: can't create transaction lock on /usr/lib/sysimage/rpm/.rpm.lock (Permission denied)");
+  if (inst) {
+    if (!names.length) return c.fail('rpm: no packages given for install');
+    const hash = opts.includes('h'), verb = opts.includes('v');
+    const todo = [];
+    for (const f of names) {
+      const r = loadRpm(c, f);
+      if (r.err) return c.fail(r.missing ? `error: open of ${f} failed: No such file or directory` : `error: ${r.err}`);
+      const n = r.name;
+      if (h.pkgs[n]) { if (opts.includes('F') || opts.includes('U')) { if (!a.includes('--replacepkgs')) { c.err(`\tpackage ${nevra(n)} is already installed\n`); return 1; } } else if (!a.includes('--replacepkgs') && !a.includes('--reinstall')) { c.err(`\tpackage ${nevra(n)} is already installed\n`); return 1; } }
+      if (opts.includes('F') && !h.pkgs[n]) continue;
+      todo.push(n);
+    }
+    if (!a.includes('--nodeps')) {
+      const miss = [];
+      for (const n of todo) for (const d of PKGS[n].deps) if (!h.pkgs[d] && !todo.includes(d)) miss.push(`\t${d} is needed by ${nevra(n)}`);
+      if (miss.length) return c.fail('error: Failed dependencies:\n' + miss.join('\n'));
+    }
+    const bar = '#'.repeat(33);
+    if (hash) c.out(`Verifying...                          ${bar} [100%]\nPreparing...                          ${bar} [100%]\nUpdating / installing...\n`);
+    todo.forEach((n, i) => { installPkg(h, c.W, n, { repo: 'System' }); if (hash) c.out(`   ${i + 1}:${pad(nevra(n).replace(/\.[^.]+$/, ''), 34)} ${bar} [100%]\n`); else if (verb) c.out(`${nevra(n)}\n`); });
+    return 0;
+  }
+  if (erase) {
+    if (!names.length) return c.fail('rpm: no packages given for erase');
+    for (const n of names) if (!h.pkgs[n]) return c.fail(`error: package ${n} is not installed`);
+    if (!a.includes('--nodeps')) {
+      const miss = [];
+      for (const n of names) for (const o of Object.keys(h.pkgs)) if (!names.includes(o) && PKGS[o] && PKGS[o].deps.includes(n)) miss.push(`\t${n} is needed by (installed) ${nevra(o)}`);
+      if (miss.length) return c.fail('error: Failed dependencies:\n' + miss.join('\n'));
+    }
+    for (const n of names) removePkg(h, c.W, n);
+    return 0;
+  }
+  if (q && opts.includes('p')) {
+    const mapped = [];
+    for (const f of names) { const r = loadRpm(c, f); if (r.err) { c.err(r.missing ? `error: open of ${f} failed: No such file or directory\n` : `error: ${r.err}\n`); continue; } mapped.push(r.name); }
+    for (const n of mapped) {
+      const p = PKGS[n];
+      if (opts.includes('i')) c.out(`Name        : ${n}\nVersion     : ${p.ver.split('-')[0]}\nRelease     : ${p.ver.split('-').slice(1).join('-')}\nArchitecture: ${p.arch}\nInstall Date: (not installed)\nGroup       : Unspecified\nSize        : ${p.size * 1024}\nLicense     : GPL\nSignature   : RSA/SHA256, Red Hat, Inc. release key 2\nSource RPM  : ${n}-${p.ver}.src.rpm\nPackager    : Red Hat, Inc. <http://bugzilla.redhat.com/bugzilla>\nSummary     : ${p.summary || n}\n`);
+      else if (opts.includes('l') || opts.includes('c')) { const files = Object.keys(p.files).map((f) => f.replace(/\/$/, '')); if (!opts.includes('c')) { for (const b of p.bins) files.push('/usr/bin/' + b); for (const b of p.sbins) files.push('/usr/sbin/' + b); for (const u of p.units) files.push('/usr/lib/systemd/system/' + u); } c.out(files.sort().join('\n') + (files.length ? '\n' : '')); }
+      else if (opts.includes('R')) c.out((p.deps.length ? p.deps : ['rpmlib(CompressedFileNames) <= 3.0.4-1']).join('\n') + '\n');
+      else c.out(nevra(n) + '\n');
+    }
+    return mapped.length === names.length ? 0 : 1;
+  }
   if (!q && !opts.includes('V')) return c.fail(`rpm: ${a.join(' ')}: not supported in the browser lab; use dnf`);
   if (opts.includes('a')) { for (const n of Object.keys(h.pkgs).sort()) if (PKGS[n] && (!names.length || names.some((p) => globMatch(p, n)))) c.out(nevra(n) + '\n'); return 0; }
   if (opts.includes('f')) { let rc = 0; for (const f of names) { const r = tryResolve(c.P, f); if (!r) { c.err(`error: file ${f}: No such file or directory\n`); rc = 1; continue; } const n = pkgProvides(f); if (!n || !h.pkgs[n]) { c.out(`file ${f} is not owned by any package\n`); rc = 1; continue; } c.out(nevra(n) + '\n'); } return rc; }
@@ -1319,6 +1423,7 @@ cmd('flatpak', async (c) => {
   const user = flags.has('--user');
   const sys = flags.has('--system');
   const yes = flags.has('-y') || flags.has('--assumeyes') || flags.has('--noninteractive');
+  if (verb === '--version' || (!verb && flags.has('--version'))) { c.out('Flatpak 1.16.0\n'); return 0; }
   if (!verb) return c.fail('Usage:\n  flatpak [OPTION…] COMMAND\n\nManage installed applications and runtimes', 1);
   if (['remote-add', 'install', 'remote-delete', 'uninstall', 'update', 'remote-modify'].includes(verb) && !user && c.P.uid !== 0) {
     if (!c.term || !c.stdin.isTTY) return c.fail('error: Flatpak system operation ConfigureRemote not allowed for user', 1);
@@ -1378,6 +1483,5 @@ cmd('flatpak', async (c) => {
   if (verb === 'run') return c.fail(`error: ${rest[0]} cannot run here: the browser lab has no graphical display`, 1);
   if (verb === 'update') { c.out('Looking for updates…\nNothing to do.\n'); return 0; }
   if (verb === 'info') { const id = rest[0]; const st = [fpStore(c, false), fpStore(c, true)].find((s) => s.apps[id]); if (!st) return c.fail(`error: ${id}/*unspecified*/*unspecified* not installed`, 1); c.out(`\n${(FLATAPPS[id] || [id])[0]} - ${(FLATAPPS[id] || [0, 0, ''])[2]}\n\n          ID: ${id}\n         Ref: app/${id}/x86_64/stable\n        Arch: x86_64\n      Branch: stable\n     Version: ${(FLATAPPS[id] || [0, ''])[1]}\n      Origin: ${st.apps[id].remote}\n`); return 0; }
-  if (verb === '--version') { c.out('Flatpak 1.16.0\n'); return 0; }
   return c.fail(`error: Unknown command '${verb}'`, 1);
 });

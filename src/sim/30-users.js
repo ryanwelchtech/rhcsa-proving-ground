@@ -268,7 +268,7 @@ cmd('passwd', async (c) => {
   if (o.e || o.expire) { s.last = '0'; putShadow(P, sp); c.out(`Expiring password for user ${target}.\npasswd: Success\n`); return 0; }
   if (o.n != null || o.x != null || o.w != null || o.i != null) { if (o.n != null) s.min = o.n; if (o.x != null) s.max = o.x; if (o.w != null) s.warn = o.w; if (o.i != null) s.inact = o.i; putShadow(P, sp); c.out(`Adjusting aging data for user ${target}.\npasswd: Success\n`); return 0; }
   let pw;
-  if (o.stdin) { pw = (await c.stdin.readAll()).split('\n')[0]; }
+  if (o.stdin) { pw = (await c.stdin.readAll()).split('\n')[0]; c.out(`Changing password for user ${target}.\n`); }
   else {
     if (!c.term) return c.fail('passwd: Authentication token manipulation error');
     c.out(`Changing password for user ${target}.\n`);
@@ -853,7 +853,13 @@ cmd('top htop', async (c) => {
   return 0;
 });
 cmd('uptime', async (c) => { const up = Math.floor((now() - c.h.rt.bootAt) / 60000); c.out(` ${strftime('%H:%M:%S', now(), tzOf(c.h, c.P))} up ${up < 60 ? up + ' min' : Math.floor(up / 60) + ':' + String(up % 60).padStart(2, '0')},  1 user,  load average: 0.08, 0.03, 0.01\n`); return 0; });
-cmd('w who', async (c) => { c.out(`root     pts/0        ${strftime('%Y-%m-%d %H:%M', c.h.rt.bootAt, tzOf(c.h, c.P))} (console)\n`); return 0; });
+cmd('who', async (c) => { c.out(`root     pts/0        ${strftime('%Y-%m-%d %H:%M', c.h.rt.bootAt, tzOf(c.h, c.P))} (console)\n`); return 0; });
+cmd('w', async (c) => {
+  const tz = tzOf(c.h, c.P); const up = Math.max(0, Math.floor((now() - c.h.rt.bootAt) / 60000));
+  const upS = up < 60 ? `${up} min` : `${Math.floor(up / 60)}:${String(up % 60).padStart(2, '0')}`;
+  if (!c.args.includes('-h') && !c.args.includes('--no-header')) c.out(` ${strftime('%H:%M:%S', now(), tz)} up ${upS},  1 user,  load average: 0.00, 0.01, 0.00\nUSER     TTY        LOGIN@   IDLE   JCPU   PCPU  WHAT\n`);
+  c.out(`root     pts/0      ${strftime('%H:%M', c.h.rt.bootAt, tz)}    0.00s  0.03s  0.00s w\n`); return 0;
+});
 cmd('last lastlog', async (c) => { c.out(`root     pts/0        console          ${strftime('%a %b %e %H:%M', c.h.rt.bootAt, tzOf(c.h, c.P))}   still logged in\nreboot   system boot  ${c.h.kernel || '6.12.0-55.9.1.el10_0.x86_64'} ${strftime('%a %b %e %H:%M', c.h.rt.bootAt, tzOf(c.h, c.P))}   still running\n`); return 0; });
 cmd('free', async (c) => {
   const swaps = SIMHOOKS.swapTotal ? SIMHOOKS.swapTotal(c.h) : 2048;
@@ -863,7 +869,11 @@ cmd('free', async (c) => {
   return 0;
 });
 cmd('lscpu', async (c) => { c.out('Architecture:             x86_64\n  CPU op-mode(s):         32-bit, 64-bit\nCPU(s):                   2\nVendor ID:                GenuineIntel\n  Model name:             Intel Core Processor (Haswell, no TSX)\nHypervisor vendor:        KVM\nVirtualization type:      full\n'); return 0; });
-cmd('vmstat iostat', async (c) => { c.out('procs -----------memory---------- ---swap-- -----io---- -system-- ------cpu-----\n r  b   swpd   free   buff  cache   si   so    bi    bo   in   cs us sy id wa st\n 1  0      0 934212   3204 527884    0    0    41    11   79  103  1  1 98  0  0\n'); return 0; });
+cmd('iostat', async (c) => {
+  c.out(`Linux ${c.h.kernel || '6.12.0-55.9.1.el10_0.x86_64'} (${c.h.hostname || 'node1'}) \t${strftime('%m/%d/%Y', now(), tzOf(c.h, c.P))} \t_x86_64_\t(2 CPU)\n\navg-cpu:  %user   %nice %system %iowait  %steal   %idle\n           0.84    0.01    0.62    0.05    0.00   98.48\n\nDevice             tps    kB_read/s    kB_wrtn/s    kB_dscd/s    kB_read    kB_wrtn    kB_dscd\ndm-0              4.12        81.23        21.40         0.00     152873      40272          0\ndm-1              0.07         1.12         0.00         0.00       2108          0          0\nvda               4.30        86.95        22.11         0.00     163640      41612          0\n\n`);
+  return 0;
+});
+cmd('vmstat', async (c) => { c.out('procs -----------memory---------- ---swap-- -----io---- -system-- ------cpu-----\n r  b   swpd   free   buff  cache   si   so    bi    bo   in   cs us sy id wa st\n 1  0      0 934212   3204 527884    0    0    41    11   79  103  1  1 98  0  0\n'); return 0; });
 
 // ---------- misc system info ----------
 cmd('uname', async (c) => {

@@ -1236,7 +1236,7 @@ c: tuned-adm | recommend / profile NAME / active | TuneD: suggested profile / se
 ### TuneD profile
 ? Apply the TuneD profile that TuneD recommends for this machine.
 > `tuned-adm recommend` prints the profile name; pass it to `tuned-adm profile`.
-! dnf install -y tuned; systemctl enable --now tuned
+! systemctl enable --now tuned
 ! tuned-adm recommend
 ! tuned-adm profile $(tuned-adm recommend)
 ! tuned-adm active
@@ -1412,6 +1412,10 @@ c: dnf | history / history undo N | Transactions and rollback
 c: rpm | -qa / -qi PKG / -ql PKG | All packages / info / file list
 c: rpm | -qf /path / -qc PKG | Owning package / config files
 c: rpm | --import KEYFILE | Import a GPG key
+c: dnf | install ./FILE.rpm / install http://HOST/FILE.rpm | Install from the local file system or a URL
+c: dnf | download PKG --destdir DIR / update | Fetch the .rpm only / update everything
+c: rpm | -ivh FILE.rpm / -Uvh FILE.rpm / -e PKG | Install / upgrade / erase one package file
+c: rpm | -qip FILE.rpm / -qlp FILE.rpm | Info / file list of a package file that is not installed
 c: flatpak | remote-add --if-not-exists NAME URL | Add a remote (system-wide)
 c: flatpak | remote-add --user NAME URL | Add a remote for the current user only
 c: flatpak | remotes / remote-ls NAME | List remotes / apps on a remote
@@ -1495,6 +1499,34 @@ c: flatpak | list --app / uninstall APPID | Installed apps / remove one
 ! rpm -ql chrony | head
 ! rpm -qc chrony
 ! rpm -qf /usr/bin/ssh
+### Install from a local RPM file
+? Download the `bzip2` package from `http://{{HOST}}:8080/BaseOS/Packages/` to `/root`, inspect the file, then install it from the local file system.
+> Browse the directory with `curl` to find the exact file name, then fetch it with `wget` or `curl -O`.
+> `rpm -qip FILE` and `rpm -qlp FILE` read a package file before it is installed. `dnf install ./FILE.rpm` also resolves dependencies from the repositories; `rpm -ivh` does not.
+! cd /root
+! curl -s http://{{HOST}}:8080/BaseOS/Packages/ | grep -o 'bzip2-[^"]*\.rpm' | head -1
+! wget http://{{HOST}}:8080/BaseOS/Packages/bzip2-1.0.8-25.el10.x86_64.rpm
+! rpm -qip bzip2-*.rpm
+! rpm -qlp bzip2-*.rpm
+! dnf install -y ./bzip2-*.rpm
+! rpm -q bzip2
+### rpm -ivh, -Uvh and -e
+? Download `tree` with dnf into `/tmp/pkgs`, remove it, put it back with `rpm -ivh`, then erase it with `rpm` and reinstall it with `rpm -Uvh`.
+> `dnf download PKG --destdir DIR` saves the .rpm without installing it.
+> `-i` installs, `-U` installs or upgrades, `-e` erases; `-v` and `-h` print progress. rpm does not fetch dependencies.
+! mkdir -p /tmp/pkgs
+! dnf download tree --destdir /tmp/pkgs
+! dnf remove -y tree
+! rpm -ivh /tmp/pkgs/tree-*.rpm
+! rpm -e tree
+! rpm -Uvh /tmp/pkgs/tree-*.rpm
+! rpm -q tree
+### Update packages
+? Check for updates, then update one package and then the whole system.
+> `dnf check-update` lists available updates (exit code 100 when there are some). `dnf update PKG` or `dnf update` installs them; `dnf upgrade` is the same command.
+! dnf check-update
+! dnf update -y chrony
+! dnf update -y
 ### Import a signing key
 ? Import the Red Hat release key so `gpgcheck=1` repositories can be verified, and list the imported keys.
 > `rpm --import FILE`. Imported keys show up as `gpg-pubkey` packages.
@@ -1814,15 +1846,6 @@ c: map file | user1 -rw srv:/exports/rhome/user1 | One key to one share
 c: map file | * -rw srv:/exports/rhome/& | Wildcard: & is replaced by the key
 c: systemctl | enable --now autofs | Start the automounter
 c: exportfs | -rv | Re-export /etc/exports on the server
-### On-demand home directory
-? On node1, automount `/rhome/remoteuser1` from `node2.lab.example.com:/exports/rhome/remoteuser1`, read-write. Run any exam's prep script first so the export exists.
-> The master map entry goes in `/etc/auto.master.d/NAME.autofs`: `/rhome /etc/auto.rhome`.
-> The map line is `remoteuser1 -rw node2.lab.example.com:/exports/rhome/remoteuser1`. Enable `autofs`.
-! dnf install -y autofs nfs-utils
-! echo "/rhome /etc/auto.rhome" > /etc/auto.master.d/rhome.autofs
-! echo "remoteuser1 -rw,sync node2.lab.example.com:/exports/rhome/remoteuser1" > /etc/auto.rhome
-! systemctl enable --now autofs
-! ls /rhome/remoteuser1; findmnt /rhome/remoteuser1
 ### Build an NFS server on node2
 ? On node2, export `/exports/data` read-write to everyone, start the NFS server, and open the firewall for it.
 > `/etc/exports` lines look like `/path client(options)`. `exportfs -rv` applies them.
@@ -1833,6 +1856,16 @@ c: exportfs | -rv | Re-export /etc/exports on the server
 ! systemctl enable --now nfs-server
 ! exportfs -rv
 ! firewall-cmd --permanent --add-service=nfs --add-service=mountd --add-service=rpc-bind; firewall-cmd --reload
+### On-demand home directory
+? On node1, automount `/rhome/remoteuser1` from `node2.lab.example.com:/exports/rhome/remoteuser1`, read-write. Do the previous drill first, then export the home directory from node2 as the first hint shows.
+> On node2 first: `mkdir -p /exports/rhome/remoteuser1; echo "/exports/rhome *(rw,sync)" >> /etc/exports; exportfs -rv`. Every exam's prep script also creates this export.
+> The master map entry goes in `/etc/auto.master.d/NAME.autofs`: `/rhome /etc/auto.rhome`.
+> The map line is `remoteuser1 -rw node2.lab.example.com:/exports/rhome/remoteuser1`. Enable `autofs`.
+! dnf install -y autofs nfs-utils
+! echo "/rhome /etc/auto.rhome" > /etc/auto.master.d/rhome.autofs
+! echo "remoteuser1 -rw,sync node2.lab.example.com:/exports/rhome/remoteuser1" > /etc/auto.rhome
+! systemctl enable --now autofs
+! ls /rhome/remoteuser1; findmnt /rhome/remoteuser1
 ### List a server's exports
 ? From node1, list the shares that node2 exports.
 > `showmount` comes from `nfs-utils`.
@@ -6648,6 +6681,7 @@ cmd('file', async (c) => {
     else {
       const d = n.d || '';
       if (d.startsWith(STUB)) t = 'ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, stripped';
+      else if (d.startsWith('\xed\xab\xee\xdb')) { const m = /RPM:([^:\n]+):([^:\n]+):/.exec(d); t = `RPM v3.0 bin i386/x86_64 ${m ? m[1] + '-' + m[2] : ''}`; }
       else if (d.startsWith('\x1f\x8b')) t = 'gzip compressed data, from Unix';
       else if (d.startsWith('BZh9')) t = 'bzip2 compressed data, block size = 900k';
       else if (d.startsWith('\xfd7zXZ')) t = 'XZ compressed data, checksum CRC64';
@@ -7194,6 +7228,10 @@ cmd('tar', async (c) => {
   const comp = o.z || o.gzip ? 'gz' : o.j || o.bzip2 ? 'bz2' : o.J || o.xz ? 'xz' : (o['auto-compress'] || o.a) && file ? (/\.t?gz$|\.tgz$/.test(file) ? 'gz' : /\.bz2$/.test(file) ? 'bz2' : /\.xz$/.test(file) ? 'xz' : null) : null;
   const P = c.P;
   const verbose = o.v;
+  if (comp) {
+    const prog = { gz: 'gzip', bz2: 'bzip2', xz: 'xz' }[comp];
+    if (!tryResolve(P, '/usr/bin/' + prog)) return c.fail(`tar (child): ${prog}: Cannot exec: No such file or directory\ntar (child): Error is not recoverable: exiting now\ntar: Child returned status 2\ntar: Error is not recoverable: exiting now`, 2);
+  }
   if (mode === 'c') {
     if (!file) return c.fail('tar: Refusing to write archive contents to terminal (missing -f option?)\ntar: Error is not recoverable: exiting now', 2);
     if (!rest.length) return c.fail('tar: Cowardly refusing to create an empty archive\nTry \'tar --help\' or \'tar --usage\' for more information.', 2);
@@ -7270,6 +7308,12 @@ cmd('tar', async (c) => {
   return rc;
 });
 cmd('gzip gunzip zcat bzip2 bunzip2 bzcat xz unxz xzcat', async (c) => {
+  if (c.args.includes('--version') || c.args.includes('-V')) {
+    const p0 = c.prog;
+    if (/bz/.test(p0)) { c.err('bzip2, a block-sorting file compressor.  Version 1.0.8, 13-Jul-2019.\n   \n   Copyright (C) 1996-2019 by Julian Seward.\n'); return 0; }
+    if (/xz/.test(p0)) { c.out('xz (XZ Utils) 5.6.2\nliblzma 5.6.2\n'); return 0; }
+    c.out('gzip 1.13\nCopyright (C) 2023 Free Software Foundation, Inc.\n'); return 0;
+  }
   const prog = c.prog;
   const kind = /^(gzip|gunzip|zcat)$/.test(prog) ? 'gz' : /bz/.test(prog) ? 'bz2' : 'xz';
   const ext = { gz: '.gz', bz2: '.bz2', xz: '.xz' }[kind];
@@ -7989,7 +8033,7 @@ cmd('passwd', async (c) => {
   if (o.e || o.expire) { s.last = '0'; putShadow(P, sp); c.out(`Expiring password for user ${target}.\npasswd: Success\n`); return 0; }
   if (o.n != null || o.x != null || o.w != null || o.i != null) { if (o.n != null) s.min = o.n; if (o.x != null) s.max = o.x; if (o.w != null) s.warn = o.w; if (o.i != null) s.inact = o.i; putShadow(P, sp); c.out(`Adjusting aging data for user ${target}.\npasswd: Success\n`); return 0; }
   let pw;
-  if (o.stdin) { pw = (await c.stdin.readAll()).split('\n')[0]; }
+  if (o.stdin) { pw = (await c.stdin.readAll()).split('\n')[0]; c.out(`Changing password for user ${target}.\n`); }
   else {
     if (!c.term) return c.fail('passwd: Authentication token manipulation error');
     c.out(`Changing password for user ${target}.\n`);
@@ -8574,7 +8618,13 @@ cmd('top htop', async (c) => {
   return 0;
 });
 cmd('uptime', async (c) => { const up = Math.floor((now() - c.h.rt.bootAt) / 60000); c.out(` ${strftime('%H:%M:%S', now(), tzOf(c.h, c.P))} up ${up < 60 ? up + ' min' : Math.floor(up / 60) + ':' + String(up % 60).padStart(2, '0')},  1 user,  load average: 0.08, 0.03, 0.01\n`); return 0; });
-cmd('w who', async (c) => { c.out(`root     pts/0        ${strftime('%Y-%m-%d %H:%M', c.h.rt.bootAt, tzOf(c.h, c.P))} (console)\n`); return 0; });
+cmd('who', async (c) => { c.out(`root     pts/0        ${strftime('%Y-%m-%d %H:%M', c.h.rt.bootAt, tzOf(c.h, c.P))} (console)\n`); return 0; });
+cmd('w', async (c) => {
+  const tz = tzOf(c.h, c.P); const up = Math.max(0, Math.floor((now() - c.h.rt.bootAt) / 60000));
+  const upS = up < 60 ? `${up} min` : `${Math.floor(up / 60)}:${String(up % 60).padStart(2, '0')}`;
+  if (!c.args.includes('-h') && !c.args.includes('--no-header')) c.out(` ${strftime('%H:%M:%S', now(), tz)} up ${upS},  1 user,  load average: 0.00, 0.01, 0.00\nUSER     TTY        LOGIN@   IDLE   JCPU   PCPU  WHAT\n`);
+  c.out(`root     pts/0      ${strftime('%H:%M', c.h.rt.bootAt, tz)}    0.00s  0.03s  0.00s w\n`); return 0;
+});
 cmd('last lastlog', async (c) => { c.out(`root     pts/0        console          ${strftime('%a %b %e %H:%M', c.h.rt.bootAt, tzOf(c.h, c.P))}   still logged in\nreboot   system boot  ${c.h.kernel || '6.12.0-55.9.1.el10_0.x86_64'} ${strftime('%a %b %e %H:%M', c.h.rt.bootAt, tzOf(c.h, c.P))}   still running\n`); return 0; });
 cmd('free', async (c) => {
   const swaps = SIMHOOKS.swapTotal ? SIMHOOKS.swapTotal(c.h) : 2048;
@@ -8584,7 +8634,11 @@ cmd('free', async (c) => {
   return 0;
 });
 cmd('lscpu', async (c) => { c.out('Architecture:             x86_64\n  CPU op-mode(s):         32-bit, 64-bit\nCPU(s):                   2\nVendor ID:                GenuineIntel\n  Model name:             Intel Core Processor (Haswell, no TSX)\nHypervisor vendor:        KVM\nVirtualization type:      full\n'); return 0; });
-cmd('vmstat iostat', async (c) => { c.out('procs -----------memory---------- ---swap-- -----io---- -system-- ------cpu-----\n r  b   swpd   free   buff  cache   si   so    bi    bo   in   cs us sy id wa st\n 1  0      0 934212   3204 527884    0    0    41    11   79  103  1  1 98  0  0\n'); return 0; });
+cmd('iostat', async (c) => {
+  c.out(`Linux ${c.h.kernel || '6.12.0-55.9.1.el10_0.x86_64'} (${c.h.hostname || 'node1'}) \t${strftime('%m/%d/%Y', now(), tzOf(c.h, c.P))} \t_x86_64_\t(2 CPU)\n\navg-cpu:  %user   %nice %system %iowait  %steal   %idle\n           0.84    0.01    0.62    0.05    0.00   98.48\n\nDevice             tps    kB_read/s    kB_wrtn/s    kB_dscd/s    kB_read    kB_wrtn    kB_dscd\ndm-0              4.12        81.23        21.40         0.00     152873      40272          0\ndm-1              0.07         1.12         0.00         0.00       2108          0          0\nvda               4.30        86.95        22.11         0.00     163640      41612          0\n\n`);
+  return 0;
+});
+cmd('vmstat', async (c) => { c.out('procs -----------memory---------- ---swap-- -----io---- -system-- ------cpu-----\n r  b   swpd   free   buff  cache   si   so    bi    bo   in   cs us sy id wa st\n 1  0      0 934212   3204 527884    0    0    41    11   79  103  1  1 98  0  0\n'); return 0; });
 
 // ---------- misc system info ----------
 cmd('uname', async (c) => {
@@ -11227,6 +11281,9 @@ cmd('exportfs', async (c) => {
   if (!c.h.rt.active['nfs-server.service'] && !c.args.includes('-v')) { /* still parses */ }
   const ex = readExports(c.h, c.W);
   c.h.rt.exports = ex;
+  const fl = c.args.slice(1).filter((x) => x.startsWith('-')).join('');
+  if (/[ra]/.test(fl) && fl.includes('v')) { for (const e of ex) c.out(`exporting ${e.client}:${e.path}\n`); return 0; }
+  if (/[rau]/.test(fl)) return 0;
   if (c.args.includes('-v') || c.args.length === 1) for (const e of ex) c.out(`${pad(e.path, 16)}\t${e.client}(${e.opts.includes('sync') ? 'sync,' : ''}wdelay,hide,no_subtree_check,sec=sys,${/(^|,)rw(,|$)/.test(e.opts) ? 'rw' : 'ro'},secure,root_squash,no_all_squash)\n`);
   return 0;
 });
@@ -11834,6 +11891,8 @@ function repoServe(path) {
   if (m) {
     const sub = m[2] || '/';
     if (sub === '/repodata/repomd.xml') return { code: 200, body: `<?xml version="1.0" encoding="UTF-8"?>\n<repomd xmlns="http://linux.duke.edu/metadata/repo"><revision>1747000000</revision><data type="primary"><location href="repodata/primary.xml.gz"/></data></repomd>\n`, server: 'SimpleHTTP/0.6 Python/3.12.7' };
+    if (sub === '/Packages/' || sub === '/Packages') return { code: 200, body: `<html><body><h1>Directory listing for /${m[1]}/Packages/</h1><hr><ul>${Object.keys(PKGS).filter((n) => PKGS[n].repo === m[1]).sort().map((n) => `<li><a href="${nevra(n)}.rpm">${nevra(n)}.rpm</a></li>`).join('')}</ul><hr></body></html>\n`, server: 'SimpleHTTP/0.6 Python/3.12.7' };
+    if (/^\/Packages\/[^/]+\.rpm$/.test(sub)) { const n = pkgFromRpmName(sub); if (n && PKGS[n].repo === m[1]) return { code: 200, body: rpmBlob(n), server: 'SimpleHTTP/0.6 Python/3.12.7' }; return { code: 404, body: '<html><head><title>Error response</title></head><body><h1>Error response</h1><p>Error code: 404</p><p>Message: File not found.</p></body></html>\n', server: 'SimpleHTTP/0.6 Python/3.12.7' }; }
     if (sub === '/' || sub === '/Packages/' || sub === '/repodata/') return { code: 200, body: `<html><body><h1>Directory listing for /${m[1]}${sub}</h1><ul><li><a href="Packages/">Packages/</a></li><li><a href="repodata/">repodata/</a></li></ul></body></html>\n`, server: 'SimpleHTTP/0.6 Python/3.12.7' };
     if (/^\/Packages\//.test(sub)) return { code: 200, body: '\xed\xab\xee\xdb RPM binary', server: 'SimpleHTTP/0.6 Python/3.12.7' };
   }
@@ -12466,6 +12525,32 @@ function repoProbe(c, r) {
   return { ok: true, stream: which[1] };
 }
 function resolveDeps(names) { const out = []; const seen = new Set(); const add = (n) => { if (seen.has(n)) return; seen.add(n); const p = PKGS[n]; if (!p) return; for (const d of p.deps) add(d); out.push(n); }; for (const n of names) add(n); return out; }
+const RPM_MAGIC = '\xed\xab\xee\xdb';
+function rpmBlob(n) { return `${RPM_MAGIC}\x03\x00\x00\x01RPM:${n}:${PKGS[n].ver}:${PKGS[n].arch}\n`; }
+function pkgFromRpmName(file) {
+  const b = basename(String(file).replace(/[?#].*$/, ''));
+  for (const n in PKGS) if (b === nevra(n) + '.rpm') return n;
+  const m = /^(.+?)-\d[^-]*-[^-]+\.(x86_64|noarch|aarch64|i686)\.rpm$/.exec(b);
+  return m && PKGS[m[1]] ? m[1] : null;
+}
+function rpmFromData(d, path) {
+  if (!d || !d.startsWith(RPM_MAGIC)) return null;
+  const m = /RPM:([^:\n]+):/.exec(d);
+  return m && PKGS[m[1]] ? m[1] : pkgFromRpmName(path);
+}
+// Read a package file from disk or a URL. Returns { name } or { err }.
+function loadRpm(c, spec) {
+  if (/^https?:\/\//.test(spec)) {
+    const g = httpGet(c, spec);
+    if (g.err) return { err: g.err, url: true };
+    if (g.code !== 200) return { err: `Status code: ${g.code} for ${spec}`, url: true };
+    const n = rpmFromData(g.body, spec); return n ? { name: n } : { err: `${spec}: not an rpm package` };
+  }
+  const r = tryResolve(c.P, spec);
+  if (!r) return { err: `open of ${spec} failed: No such file or directory`, missing: true };
+  let d; try { d = readFile(c.P, spec); } catch (e) { return { err: `open of ${spec} failed: Permission denied` }; }
+  const n = rpmFromData(d, spec); return n ? { name: n } : { err: `${spec} is not an RPM package` };
+}
 function pkgProvides(spec) {
   const s = spec.replace(/^\*\//, '');
   const base = basename(s);
@@ -12478,12 +12563,12 @@ async function dnfRun(c) {
   const a = c.args.slice(1);
   const h = c.h;
   const flags = new Set(); const rest = []; const kv = {};
-  for (let i = 0; i < a.length; i++) { const x = a[i]; if (x.startsWith('-')) { const m = /^--([\w-]+)=(.*)$/.exec(x); if (m) kv[m[1]] = m[2]; else if (x === '--repo' || x === '--enablerepo' || x === '--disablerepo' || x === '--repofrompath' || x === '--setopt' || x === '-x' || x === '--exclude') kv[x.replace(/^-+/, '')] = a[++i]; else flags.add(x); } else rest.push(x); }
+  for (let i = 0; i < a.length; i++) { const x = a[i]; if (x.startsWith('-')) { const m = /^--([\w-]+)=(.*)$/.exec(x); if (m) kv[m[1]] = m[2]; else if (x === '--repo' || x === '--enablerepo' || x === '--disablerepo' || x === '--repofrompath' || x === '--setopt' || x === '--destdir' || x === '--downloaddir' || x === '-x' || x === '--exclude') kv[x.replace(/^-+/, '')] = a[++i]; else flags.add(x); } else rest.push(x); }
   const yes = flags.has('-y') || flags.has('--assumeyes');
   const quiet = flags.has('-q') || flags.has('--quiet');
   const verb = rest.shift() || 'help';
   const say = (s) => { if (!quiet) c.out(s); };
-  if (['install', 'remove', 'erase', 'update', 'upgrade', 'makecache', 'groupinstall', 'reinstall', 'clean', 'config-manager'].includes(verb) && c.P.uid !== 0) return c.fail('Error: This command has to be run with superuser privileges (under the root user on most systems).');
+  if (['install', 'localinstall', 'remove', 'erase', 'update', 'upgrade', 'makecache', 'groupinstall', 'reinstall', 'clean', 'config-manager'].includes(verb) && c.P.uid !== 0) return c.fail('Error: This command has to be run with superuser privileges (under the root user on most systems).');
   if (verb === 'config-manager') {
     const sub = rest[0];
     { const ai = a.indexOf('--add-repo'); if (ai >= 0 && a[ai + 1]) kv['add-repo'] = a[ai + 1]; }
@@ -12543,23 +12628,51 @@ async function dnfRun(c) {
   };
   if (verb === 'makecache') { const s = await meta(); if (!s) return 1; say('Metadata cache created.\n'); return 0; }
   if (verb === 'check-update' || verb === 'update' || verb === 'upgrade') { const s = await meta(); if (!s) return 1; say('Dependencies resolved.\nNothing to do.\nComplete!\n'); return verb === 'check-update' ? 0 : 0; }
-  if (verb === 'install' || verb === 'reinstall' || verb === 'groupinstall' || (verb === 'group' && rest[0] === 'install')) {
+  if (verb === 'download') {
+    const dest = kv.destdir || kv.downloaddir || '.';
+    const want = rest.filter((x) => x !== dest);
+    if (!want.length) return c.fail('Error: Need to pass a list of pkgs to download');
+    const s = await meta(); if (!s) return 1;
+    let rc = 0;
+    for (const n of want) {
+      if (!PKGS[n] || !s.has(PKGS[n].repo)) { c.err(`No package ${n} available.\n`); rc = 1; continue; }
+      const file = (dest.endsWith('/') ? dest : dest + '/') + nevra(n) + '.rpm';
+      try { writeFile(c.P, file, rpmBlob(n)); } catch (e) { c.err(`Error: Cannot write ${file}: ${e.message || 'Permission denied'}\n`); rc = 1; continue; }
+      say(`${pad(nevra(n) + '.rpm', 50)} ${lpad((PKGS[n].size / 10).toFixed(0), 4)} MB/s | ${lpad(PKGS[n].size + ' kB', 7)}     00:00    \n`);
+    }
+    return rc;
+  }
+  if (verb === 'install' || verb === 'reinstall' || verb === 'groupinstall' || verb === 'localinstall' || (verb === 'group' && rest[0] === 'install')) {
     let names = verb === 'group' ? rest.slice(1) : rest;
+    const local = {};
+    for (let i = 0; i < names.length; i++) {
+      const x = names[i];
+      if (!/\.rpm$/.test(x)) continue;
+      const r = loadRpm(c, x);
+      if (r.err) {
+        if (r.url) c.err(`Error: Failed to download packages:\n  ${x}: ${r.err}\n`);
+        else if (r.missing) c.err(`Can not load RPM file: ${x}.\nCould not open: ${x}\n`);
+        else c.err(`Can not load RPM file: ${x}.\n${r.err}\n`);
+        return 1;
+      }
+      names[i] = r.name; local[r.name] = true;
+    }
     if (verb === 'groupinstall' || verb === 'group') names = names.flatMap((g) => PKGGROUPS[g.replace(/^@/, '')] || []);
     names = names.map((n) => (n.startsWith('/') || n.includes('*') ? pkgProvides(n) || n : n.replace(/^@/, '')));
     if (!names.length) return c.fail('Error: Need to pass a list of pkgs to install\n Mini usage:\n\ninstall PACKAGE...');
-    const s = await meta(); if (!s) return 1;
-    const unknown = names.filter((n) => !PKGS[n] || !s.has(PKGS[n].repo));
+    const localOnly = names.length && names.every((n) => local[n]) && resolveDeps(names).every((n) => local[n] || h.pkgs[n]);
+    const s = localOnly ? new Set() : await meta(); if (!s) return 1;
+    const unknown = names.filter((n) => !PKGS[n] || (!local[n] && !s.has(PKGS[n].repo)));
     for (const n of unknown) c.err(`No match for argument: ${n}\n`);
     if (unknown.length) { c.err(`Error: Unable to find a match: ${unknown.join(' ')}\n`); return 1; }
     const already = names.filter((n) => h.pkgs[n] && verb !== 'reinstall');
     for (const n of already) say(`Package ${nevra(n)} is already installed.\n`);
     const want = resolveDeps(names.filter((n) => !already.includes(n) || verb === 'reinstall')).filter((n) => !h.pkgs[n] || verb === 'reinstall');
-    const missingDep = want.filter((n) => !s.has(PKGS[n].repo));
+    const missingDep = want.filter((n) => !local[n] && !s.has(PKGS[n].repo));
     if (missingDep.length) { c.err(`Error: \n Problem: cannot install the best candidate for the job\n  - nothing provides ${missingDep[0]} needed by ${names[0]}\n`); return 1; }
     if (!want.length) { say('Dependencies resolved.\nNothing to do.\nComplete!\n'); return 0; }
     const main = want.filter((n) => names.includes(n)); const deps = want.filter((n) => !names.includes(n));
-    const row = (n) => ` ${pad(n, 22)} ${pad(PKGS[n].arch, 10)} ${pad(PKGS[n].ver, 24)} ${pad(PKGS[n].repo, 12)} ${lpad(PKGS[n].size + ' k', 7)}\n`;
+    const row = (n) => ` ${pad(n, 22)} ${pad(PKGS[n].arch, 10)} ${pad(PKGS[n].ver, 24)} ${pad(local[n] ? '@commandline' : PKGS[n].repo, 12)} ${lpad(PKGS[n].size + ' k', 7)}\n`;
     say(`Dependencies resolved.\n${'='.repeat(80)}\n Package                Arch       Version                  Repository      Size\n${'='.repeat(80)}\nInstalling:\n${main.map(row).join('')}${deps.length ? 'Installing dependencies:\n' + deps.map(row).join('') : ''}\nTransaction Summary\n${'='.repeat(80)}\nInstall  ${want.length} Package${want.length > 1 ? 's' : ''}\n\nTotal download size: ${want.reduce((t, n) => t + PKGS[n].size, 0)} k\nInstalled size: ${want.reduce((t, n) => t + PKGS[n].size * 3, 0)} k\n`);
     if (!yes) { if (!c.term || !c.stdin.isTTY) { c.out('Is this ok [y/N]: Operation aborted.\n'); return 1; } const ans = await c.term.readLine('Is this ok [y/N]: ', { echo: true }); if (!ans || !/^y/i.test(ans)) { c.out('Operation aborted.\n'); return 1; } }
     say(`Downloading Packages:\n${want.map((n, i) => `(${i + 1}/${want.length}): ${pad(nevra(n) + '.rpm', 50)} ${lpad((PKGS[n].size / 10).toFixed(0), 4)} MB/s | ${lpad(PKGS[n].size + ' kB', 7)}     00:00    \n`).join('')}${'-'.repeat(80)}\nTotal${' '.repeat(54)}9.1 MB/s | ${want.reduce((t, n) => t + PKGS[n].size, 0)} kB     00:00     \n`);
@@ -12567,7 +12680,7 @@ async function dnfRun(c) {
     if (gpgMissing && !flags.has('--nogpgcheck')) { c.err(`Curl error (37): Couldn't read a file:// file for ${enabled[0].gpgkey} [Couldn't open file ${enabled[0].gpgkey.slice(7)}]\nThe downloaded packages were saved in cache until the next successful transaction.\nYou can remove cached packages by executing 'dnf clean packages'.\nError: GPG check FAILED\n`); return 1; }
     if (c.term) await c.term.sleep(300);
     say(`Running transaction check\nTransaction check succeeded.\nRunning transaction test\nTransaction test succeeded.\nRunning transaction\n  Preparing        :                                                        1/1 \n${want.map((n, i) => `  Installing       : ${pad(nevra(n), 50)} ${lpad(i + 1, 3)}/${want.length} \n`).join('')}${want.map((n, i) => `  Verifying        : ${pad(nevra(n), 50)} ${lpad(i + 1, 3)}/${want.length} \n`).join('')}\nInstalled:\n${want.map((n) => `  ${nevra(n)}\n`).join('')}\nComplete!\n`);
-    for (const n of want) installPkg(h, c.W, n);
+    for (const n of want) installPkg(h, c.W, n, local[n] ? { repo: 'commandline' } : undefined);
     (h.dnfHist = h.dnfHist || []).push({ cmd: c.args.slice(1).join(' '), t: now(), act: 'Install', n: want.length });
     return 0;
   }
@@ -12604,6 +12717,54 @@ cmd('rpm rpmquery', async (c) => {
   const opts = a.filter((x) => x.startsWith('-')).join('').replace(/-/g, '');
   const names = a.filter((x) => !x.startsWith('-'));
   if (a.includes('--import')) return 0;
+  const inst = !q && /[iUF]/.test(opts) && !a.includes('--import');
+  const erase = !q && (opts.includes('e') || a.includes('--erase')) && !inst;
+  if ((inst || erase) && c.P.uid !== 0) return c.fail("error: can't create transaction lock on /usr/lib/sysimage/rpm/.rpm.lock (Permission denied)");
+  if (inst) {
+    if (!names.length) return c.fail('rpm: no packages given for install');
+    const hash = opts.includes('h'), verb = opts.includes('v');
+    const todo = [];
+    for (const f of names) {
+      const r = loadRpm(c, f);
+      if (r.err) return c.fail(r.missing ? `error: open of ${f} failed: No such file or directory` : `error: ${r.err}`);
+      const n = r.name;
+      if (h.pkgs[n]) { if (opts.includes('F') || opts.includes('U')) { if (!a.includes('--replacepkgs')) { c.err(`\tpackage ${nevra(n)} is already installed\n`); return 1; } } else if (!a.includes('--replacepkgs') && !a.includes('--reinstall')) { c.err(`\tpackage ${nevra(n)} is already installed\n`); return 1; } }
+      if (opts.includes('F') && !h.pkgs[n]) continue;
+      todo.push(n);
+    }
+    if (!a.includes('--nodeps')) {
+      const miss = [];
+      for (const n of todo) for (const d of PKGS[n].deps) if (!h.pkgs[d] && !todo.includes(d)) miss.push(`\t${d} is needed by ${nevra(n)}`);
+      if (miss.length) return c.fail('error: Failed dependencies:\n' + miss.join('\n'));
+    }
+    const bar = '#'.repeat(33);
+    if (hash) c.out(`Verifying...                          ${bar} [100%]\nPreparing...                          ${bar} [100%]\nUpdating / installing...\n`);
+    todo.forEach((n, i) => { installPkg(h, c.W, n, { repo: 'System' }); if (hash) c.out(`   ${i + 1}:${pad(nevra(n).replace(/\.[^.]+$/, ''), 34)} ${bar} [100%]\n`); else if (verb) c.out(`${nevra(n)}\n`); });
+    return 0;
+  }
+  if (erase) {
+    if (!names.length) return c.fail('rpm: no packages given for erase');
+    for (const n of names) if (!h.pkgs[n]) return c.fail(`error: package ${n} is not installed`);
+    if (!a.includes('--nodeps')) {
+      const miss = [];
+      for (const n of names) for (const o of Object.keys(h.pkgs)) if (!names.includes(o) && PKGS[o] && PKGS[o].deps.includes(n)) miss.push(`\t${n} is needed by (installed) ${nevra(o)}`);
+      if (miss.length) return c.fail('error: Failed dependencies:\n' + miss.join('\n'));
+    }
+    for (const n of names) removePkg(h, c.W, n);
+    return 0;
+  }
+  if (q && opts.includes('p')) {
+    const mapped = [];
+    for (const f of names) { const r = loadRpm(c, f); if (r.err) { c.err(r.missing ? `error: open of ${f} failed: No such file or directory\n` : `error: ${r.err}\n`); continue; } mapped.push(r.name); }
+    for (const n of mapped) {
+      const p = PKGS[n];
+      if (opts.includes('i')) c.out(`Name        : ${n}\nVersion     : ${p.ver.split('-')[0]}\nRelease     : ${p.ver.split('-').slice(1).join('-')}\nArchitecture: ${p.arch}\nInstall Date: (not installed)\nGroup       : Unspecified\nSize        : ${p.size * 1024}\nLicense     : GPL\nSignature   : RSA/SHA256, Red Hat, Inc. release key 2\nSource RPM  : ${n}-${p.ver}.src.rpm\nPackager    : Red Hat, Inc. <http://bugzilla.redhat.com/bugzilla>\nSummary     : ${p.summary || n}\n`);
+      else if (opts.includes('l') || opts.includes('c')) { const files = Object.keys(p.files).map((f) => f.replace(/\/$/, '')); if (!opts.includes('c')) { for (const b of p.bins) files.push('/usr/bin/' + b); for (const b of p.sbins) files.push('/usr/sbin/' + b); for (const u of p.units) files.push('/usr/lib/systemd/system/' + u); } c.out(files.sort().join('\n') + (files.length ? '\n' : '')); }
+      else if (opts.includes('R')) c.out((p.deps.length ? p.deps : ['rpmlib(CompressedFileNames) <= 3.0.4-1']).join('\n') + '\n');
+      else c.out(nevra(n) + '\n');
+    }
+    return mapped.length === names.length ? 0 : 1;
+  }
   if (!q && !opts.includes('V')) return c.fail(`rpm: ${a.join(' ')}: not supported in the browser lab; use dnf`);
   if (opts.includes('a')) { for (const n of Object.keys(h.pkgs).sort()) if (PKGS[n] && (!names.length || names.some((p) => globMatch(p, n)))) c.out(nevra(n) + '\n'); return 0; }
   if (opts.includes('f')) { let rc = 0; for (const f of names) { const r = tryResolve(c.P, f); if (!r) { c.err(`error: file ${f}: No such file or directory\n`); rc = 1; continue; } const n = pkgProvides(f); if (!n || !h.pkgs[n]) { c.out(`file ${f} is not owned by any package\n`); rc = 1; continue; } c.out(nevra(n) + '\n'); } return rc; }
@@ -12630,6 +12791,7 @@ cmd('flatpak', async (c) => {
   const user = flags.has('--user');
   const sys = flags.has('--system');
   const yes = flags.has('-y') || flags.has('--assumeyes') || flags.has('--noninteractive');
+  if (verb === '--version' || (!verb && flags.has('--version'))) { c.out('Flatpak 1.16.0\n'); return 0; }
   if (!verb) return c.fail('Usage:\n  flatpak [OPTION…] COMMAND\n\nManage installed applications and runtimes', 1);
   if (['remote-add', 'install', 'remote-delete', 'uninstall', 'update', 'remote-modify'].includes(verb) && !user && c.P.uid !== 0) {
     if (!c.term || !c.stdin.isTTY) return c.fail('error: Flatpak system operation ConfigureRemote not allowed for user', 1);
@@ -12689,7 +12851,6 @@ cmd('flatpak', async (c) => {
   if (verb === 'run') return c.fail(`error: ${rest[0]} cannot run here: the browser lab has no graphical display`, 1);
   if (verb === 'update') { c.out('Looking for updates…\nNothing to do.\n'); return 0; }
   if (verb === 'info') { const id = rest[0]; const st = [fpStore(c, false), fpStore(c, true)].find((s) => s.apps[id]); if (!st) return c.fail(`error: ${id}/*unspecified*/*unspecified* not installed`, 1); c.out(`\n${(FLATAPPS[id] || [id])[0]} - ${(FLATAPPS[id] || [0, 0, ''])[2]}\n\n          ID: ${id}\n         Ref: app/${id}/x86_64/stable\n        Arch: x86_64\n      Branch: stable\n     Version: ${(FLATAPPS[id] || [0, ''])[1]}\n      Origin: ${st.apps[id].remote}\n`); return 0; }
-  if (verb === '--version') { c.out('Flatpak 1.16.0\n'); return 0; }
   return c.fail(`error: Unknown command '${verb}'`, 1);
 });
 
@@ -14964,6 +15125,15 @@ async function pageText(c, text, o) {
   const jc0 = CMDS.journalctl;
   cmd('journalctl', async (c) => {
     const a = c.args.slice(1);
+    const vac = a.find((x) => /^--vacuum-(size|time|files)/.test(x));
+    if (vac || a.includes('--disk-usage') || a.includes('--flush') || a.includes('--rotate')) {
+      if (c.P.uid !== 0 && !a.includes('--disk-usage')) return c.fail('Failed to open journal directory: Permission denied');
+      const pers = !!tryResolve(c.P, '/var/log/journal');
+      const dir = pers ? `/var/log/journal/${(c.h.machineId || '4f1c2d0e9b8a4a5c8d7e6f5a4b3c2d1e')}` : `/run/log/journal/${(c.h.machineId || '4f1c2d0e9b8a4a5c8d7e6f5a4b3c2d1e')}`;
+      if (a.includes('--disk-usage')) { c.out(`Archived and active journals take up ${pers ? '8.0M' : '4.0M'} in the file system.\n`); return 0; }
+      if (a.includes('--flush') || a.includes('--rotate')) return 0;
+      c.err(`Vacuuming done, freed 0B of archived journals from ${dir}.\n`); return 0;
+    }
     if (!canPage(c) || a.some((x) => /^(-f|--follow|--no-pager|--list-boots|--vacuum|--disk-usage|--flush|--rotate|--verify)/.test(x) || /^-[a-zA-Z]*f/.test(x) && !x.startsWith('--'))) return jc0(c);
     const r = await captureRun(jc0, c);
     await pageText(c, r.text, { quitIfOne: true, keep: true, name: null });
@@ -16692,13 +16862,14 @@ return Object.assign(RHSIM_API, { CMDS, BUILTINS, SIMHOOKS });
   Lab.prototype.saveSoon = function () { clearTimeout(this.saveT); this.saveT = setTimeout(() => this.save(), 800); };
   Lab.prototype.save = async function () {
     if (!this.W) return;
+    this.saveSession();
     try { await DB.set(slot(this.session.examId), { session: this.session, world: JSON.parse(JSON.stringify(this.W)), at: Date.now() }); } catch (e) { /* ignore */ }
   };
   Lab.prototype.saveSession = function () { try { localStorage.setItem('rhpg:labsession', JSON.stringify(this.session)); } catch (e) { /* ignore */ } };
 
   Lab.prototype.mount = async function (examId) {
     const want = examId == null ? null : +examId;
-    if (this.W && this.session && this.session.examId === want) { this.renderSide(); this.showNode(this.cur); return; }
+    if (this.W && this.session && this.session.examId === want) { this.applyPrefer(); this.renderSide(); this.showNode(this.cur); return; }
     if (this.W) { await this.save(); await this.stopConsoles(); this.W = null; }
     this.renderShell();
     this.session = { examId: want, mode: 'untimed', elapsed: 0, startedAt: want != null ? Date.now() : null, finished: false, result: null };
@@ -16708,11 +16879,13 @@ return Object.assign(RHSIM_API, { CMDS, BUILTINS, SIMHOOKS });
     if (saved && saved.world && saved.session && saved.session.examId === want) {
       this.session = saved.session;
       this.W = RHSim.attachWorld(saved.world);
+      this.applyPrefer();
       this.renderSide();
       this.startConsoles(true);
       return;
     }
     await this.fresh(want);
+    this.applyPrefer();
   };
   Lab.prototype.fresh = async function (examId) {
     await this.stopConsoles();
@@ -17042,9 +17215,23 @@ return Object.assign(RHSIM_API, { CMDS, BUILTINS, SIMHOOKS });
   };
 
   let LAB = null;
+  let PREFER = null;
+  // A mode picked on the Mock exams page carries into the lab, unless a timed run is already under way there.
+  Lab.prototype.applyPrefer = function () {
+    const p = PREFER; PREFER = null;
+    const s = this.session; if (!p || !s || s.examId !== p.examId || s.mode === p.mode) return;
+    if (s.mode === 'timed' && (s.startedAt || s.elapsed) && !s.finished) return;
+    this.setMode(p.mode);
+  };
   window.RHLab = {
     mount(root, examId, cfg) { if (!LAB || LAB.root !== root) LAB = new Lab(root, cfg); else LAB.cfg = cfg; return LAB.mount(examId); },
     active() { return LAB && LAB.session ? LAB.session.examId : undefined; },
+    preferMode(examId, mode) { PREFER = { examId: +examId, mode }; },
+    lockedExam() {
+      let s = LAB && LAB.session;
+      if (!s) { try { s = JSON.parse(localStorage.getItem('rhpg:labsession') || 'null'); } catch (e) { s = null; } }
+      return s && s.examId != null && s.mode === 'timed' && !s.finished && (s.startedAt || s.elapsed) ? s.examId : null;
+    },
     focus() { if (LAB) LAB.showNode(LAB.cur); },
     paste(node, text) {
       if (!LAB || !LAB.W) return false;
@@ -17567,6 +17754,7 @@ return Object.assign(RHSIM_API, { CMDS, BUILTINS, SIMHOOKS });
   function remaining(id) { return LIMIT - used(id); }
   function isLocked(id) {
     var c = clockState(id);
+    if (hasSim && window.RHLab.lockedExam && window.RHLab.lockedExam() === id) return true;
     return c.mode === "timed" && (c.startedAt || c.elapsed > 0) && !c.finished && remaining(id) > 0;
   }
   var lastLocked = null;
@@ -17655,7 +17843,7 @@ return Object.assign(RHSIM_API, { CMDS, BUILTINS, SIMHOOKS });
     var lm = t.closest("[data-labmode]");
     if (lm) { labMode = lm.getAttribute("data-labmode"); store.set("labmode", labMode); renderModeSwitches(); if (currentExam && !$("#v-exams").hidden) renderExam(); applySetupMode(); if (!$("#v-path").hidden) renderModule(); toast(labMode === "browser" ? "Labs run in this browser" : "Labs run on your own VMs"); return; }
     var sb = t.closest("[data-startlab]");
-    if (sb) { go("lab-exam-" + sb.getAttribute("data-startlab")); return; }
+    if (sb) { var sid = +sb.getAttribute("data-startlab"); if (hasSim && window.RHLab.preferMode) window.RHLab.preferMode(sid, clockState(sid).mode); go("lab-exam-" + sid); return; }
     var pick = t.closest("[data-exam]");
     if (pick) { go("exam-" + pick.getAttribute("data-exam")); return; }
     var pn = t.closest("[data-panel]");

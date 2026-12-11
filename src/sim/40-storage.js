@@ -1367,6 +1367,9 @@ cmd('exportfs', async (c) => {
   if (!c.h.rt.active['nfs-server.service'] && !c.args.includes('-v')) { /* still parses */ }
   const ex = readExports(c.h, c.W);
   c.h.rt.exports = ex;
+  const fl = c.args.slice(1).filter((x) => x.startsWith('-')).join('');
+  if (/[ra]/.test(fl) && fl.includes('v')) { for (const e of ex) c.out(`exporting ${e.client}:${e.path}\n`); return 0; }
+  if (/[rau]/.test(fl)) return 0;
   if (c.args.includes('-v') || c.args.length === 1) for (const e of ex) c.out(`${pad(e.path, 16)}\t${e.client}(${e.opts.includes('sync') ? 'sync,' : ''}wdelay,hide,no_subtree_check,sec=sys,${/(^|,)rw(,|$)/.test(e.opts) ? 'rw' : 'ro'},secure,root_squash,no_all_squash)\n`);
   return 0;
 });

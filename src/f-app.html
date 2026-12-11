@@ -507,6 +507,7 @@
   function remaining(id) { return LIMIT - used(id); }
   function isLocked(id) {
     var c = clockState(id);
+    if (hasSim && window.RHLab.lockedExam && window.RHLab.lockedExam() === id) return true;
     return c.mode === "timed" && (c.startedAt || c.elapsed > 0) && !c.finished && remaining(id) > 0;
   }
   var lastLocked = null;
@@ -595,7 +596,7 @@
     var lm = t.closest("[data-labmode]");
     if (lm) { labMode = lm.getAttribute("data-labmode"); store.set("labmode", labMode); renderModeSwitches(); if (currentExam && !$("#v-exams").hidden) renderExam(); applySetupMode(); if (!$("#v-path").hidden) renderModule(); toast(labMode === "browser" ? "Labs run in this browser" : "Labs run on your own VMs"); return; }
     var sb = t.closest("[data-startlab]");
-    if (sb) { go("lab-exam-" + sb.getAttribute("data-startlab")); return; }
+    if (sb) { var sid = +sb.getAttribute("data-startlab"); if (hasSim && window.RHLab.preferMode) window.RHLab.preferMode(sid, clockState(sid).mode); go("lab-exam-" + sid); return; }
     var pick = t.closest("[data-exam]");
     if (pick) { go("exam-" + pick.getAttribute("data-exam")); return; }
     var pn = t.closest("[data-panel]");

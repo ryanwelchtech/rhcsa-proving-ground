@@ -23,10 +23,11 @@ The browser lab is a RHEL 10 simulator written in plain JavaScript. It has no se
 | Users | `useradd`, `usermod`, `chage`, `passwd`, `sudo`, `su`, password hashing and `/etc/login.defs` |
 | Services | systemd units, targets, timers, `journalctl`, cron and at, tuned, chrony |
 | Storage | Partitions, LVM (PV, VG and LV, including resize), XFS and ext4, swap, fstab, autofs and NFS |
+| Software | `.repo` files, `dnf` install, remove, update, history and groups, `dnf download`, local and URL `.rpm` installs with `dnf` or `rpm -ivh`/`-Uvh`/`-e`, `rpm -qip`/`-qlp` on package files, and Flatpak remotes and apps |
 | Network | NetworkManager keyfiles and `nmcli`, `ip`, `ss`, firewalld, SSH with keys and host keys, `rsync`, `dig`, `host`, `nslookup`, `tracepath`, the net-tools commands (`ifconfig`, `netstat`, `route`), httpd, a `dnf` repository and Flatpak |
 | Boot | A GRUB menu with entry editing, `rd.break`, emergency mode, SELinux relabel and `grubby` |
 
-Each module has 10 to 16 drills, roughly one for every command it lists. Every drill can be run in a **practice terminal** that opens at the bottom of the page, with a **Run in terminal** button that types the solution at the shell prompt. The same terminal is available on the Command flags page, so you can try each flag as you read it. Pasted lines never answer a password or yes/no prompt; they wait until you have typed the answer.
+Each module has 10 to 16 drills (169 in all), roughly one for every command it lists. Every drill can be run in a **practice terminal** that opens at the bottom of the page, with a **Run in terminal** button that types the solution at the shell prompt. The same terminal is available on the Command flags page, so you can try each flag as you read it. Pasted lines never answer a password or yes/no prompt; they wait until you have typed the answer.
 
 The **Review** tab shows what to work on next. It ranks the ten EX200 objective groups using your graded exam tasks, the drills you have marked done, and the solutions you opened. It also lists the exam tasks you missed. Browser lab grades are recorded automatically; on your own VMs, paste the grading script's output on the exam page.
 

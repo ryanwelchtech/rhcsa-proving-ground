@@ -986,6 +986,15 @@ async function pageText(c, text, o) {
   const jc0 = CMDS.journalctl;
   cmd('journalctl', async (c) => {
     const a = c.args.slice(1);
+    const vac = a.find((x) => /^--vacuum-(size|time|files)/.test(x));
+    if (vac || a.includes('--disk-usage') || a.includes('--flush') || a.includes('--rotate')) {
+      if (c.P.uid !== 0 && !a.includes('--disk-usage')) return c.fail('Failed to open journal directory: Permission denied');
+      const pers = !!tryResolve(c.P, '/var/log/journal');
+      const dir = pers ? `/var/log/journal/${(c.h.machineId || '4f1c2d0e9b8a4a5c8d7e6f5a4b3c2d1e')}` : `/run/log/journal/${(c.h.machineId || '4f1c2d0e9b8a4a5c8d7e6f5a4b3c2d1e')}`;
+      if (a.includes('--disk-usage')) { c.out(`Archived and active journals take up ${pers ? '8.0M' : '4.0M'} in the file system.\n`); return 0; }
+      if (a.includes('--flush') || a.includes('--rotate')) return 0;
+      c.err(`Vacuuming done, freed 0B of archived journals from ${dir}.\n`); return 0;
+    }
     if (!canPage(c) || a.some((x) => /^(-f|--follow|--no-pager|--list-boots|--vacuum|--disk-usage|--flush|--rotate|--verify)/.test(x) || /^-[a-zA-Z]*f/.test(x) && !x.startsWith('--'))) return jc0(c);
     const r = await captureRun(jc0, c);
     await pageText(c, r.text, { quitIfOne: true, keep: true, name: null });

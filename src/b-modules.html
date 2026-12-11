@@ -606,7 +606,7 @@ c: tuned-adm | recommend / profile NAME / active | TuneD: suggested profile / se
 ### TuneD profile
 ? Apply the TuneD profile that TuneD recommends for this machine.
 > `tuned-adm recommend` prints the profile name; pass it to `tuned-adm profile`.
-! dnf install -y tuned; systemctl enable --now tuned
+! systemctl enable --now tuned
 ! tuned-adm recommend
 ! tuned-adm profile $(tuned-adm recommend)
 ! tuned-adm active
@@ -782,6 +782,10 @@ c: dnf | history / history undo N | Transactions and rollback
 c: rpm | -qa / -qi PKG / -ql PKG | All packages / info / file list
 c: rpm | -qf /path / -qc PKG | Owning package / config files
 c: rpm | --import KEYFILE | Import a GPG key
+c: dnf | install ./FILE.rpm / install http://HOST/FILE.rpm | Install from the local file system or a URL
+c: dnf | download PKG --destdir DIR / update | Fetch the .rpm only / update everything
+c: rpm | -ivh FILE.rpm / -Uvh FILE.rpm / -e PKG | Install / upgrade / erase one package file
+c: rpm | -qip FILE.rpm / -qlp FILE.rpm | Info / file list of a package file that is not installed
 c: flatpak | remote-add --if-not-exists NAME URL | Add a remote (system-wide)
 c: flatpak | remote-add --user NAME URL | Add a remote for the current user only
 c: flatpak | remotes / remote-ls NAME | List remotes / apps on a remote
@@ -865,6 +869,34 @@ c: flatpak | list --app / uninstall APPID | Installed apps / remove one
 ! rpm -ql chrony | head
 ! rpm -qc chrony
 ! rpm -qf /usr/bin/ssh
+### Install from a local RPM file
+? Download the `bzip2` package from `http://{{HOST}}:8080/BaseOS/Packages/` to `/root`, inspect the file, then install it from the local file system.
+> Browse the directory with `curl` to find the exact file name, then fetch it with `wget` or `curl -O`.
+> `rpm -qip FILE` and `rpm -qlp FILE` read a package file before it is installed. `dnf install ./FILE.rpm` also resolves dependencies from the repositories; `rpm -ivh` does not.
+! cd /root
+! curl -s http://{{HOST}}:8080/BaseOS/Packages/ | grep -o 'bzip2-[^"]*\.rpm' | head -1
+! wget http://{{HOST}}:8080/BaseOS/Packages/bzip2-1.0.8-25.el10.x86_64.rpm
+! rpm -qip bzip2-*.rpm
+! rpm -qlp bzip2-*.rpm
+! dnf install -y ./bzip2-*.rpm
+! rpm -q bzip2
+### rpm -ivh, -Uvh and -e
+? Download `tree` with dnf into `/tmp/pkgs`, remove it, put it back with `rpm -ivh`, then erase it with `rpm` and reinstall it with `rpm -Uvh`.
+> `dnf download PKG --destdir DIR` saves the .rpm without installing it.
+> `-i` installs, `-U` installs or upgrades, `-e` erases; `-v` and `-h` print progress. rpm does not fetch dependencies.
+! mkdir -p /tmp/pkgs
+! dnf download tree --destdir /tmp/pkgs
+! dnf remove -y tree
+! rpm -ivh /tmp/pkgs/tree-*.rpm
+! rpm -e tree
+! rpm -Uvh /tmp/pkgs/tree-*.rpm
+! rpm -q tree
+### Update packages
+? Check for updates, then update one package and then the whole system.
+> `dnf check-update` lists available updates (exit code 100 when there are some). `dnf update PKG` or `dnf update` installs them; `dnf upgrade` is the same command.
+! dnf check-update
+! dnf update -y chrony
+! dnf update -y
 ### Import a signing key
 ? Import the Red Hat release key so `gpgcheck=1` repositories can be verified, and list the imported keys.
 > `rpm --import FILE`. Imported keys show up as `gpg-pubkey` packages.
@@ -1184,15 +1216,6 @@ c: map file | user1 -rw srv:/exports/rhome/user1 | One key to one share
 c: map file | * -rw srv:/exports/rhome/& | Wildcard: & is replaced by the key
 c: systemctl | enable --now autofs | Start the automounter
 c: exportfs | -rv | Re-export /etc/exports on the server
-### On-demand home directory
-? On node1, automount `/rhome/remoteuser1` from `node2.lab.example.com:/exports/rhome/remoteuser1`, read-write. Run any exam's prep script first so the export exists.
-> The master map entry goes in `/etc/auto.master.d/NAME.autofs`: `/rhome /etc/auto.rhome`.
-> The map line is `remoteuser1 -rw node2.lab.example.com:/exports/rhome/remoteuser1`. Enable `autofs`.
-! dnf install -y autofs nfs-utils
-! echo "/rhome /etc/auto.rhome" > /etc/auto.master.d/rhome.autofs
-! echo "remoteuser1 -rw,sync node2.lab.example.com:/exports/rhome/remoteuser1" > /etc/auto.rhome
-! systemctl enable --now autofs
-! ls /rhome/remoteuser1; findmnt /rhome/remoteuser1
 ### Build an NFS server on node2
 ? On node2, export `/exports/data` read-write to everyone, start the NFS server, and open the firewall for it.
 > `/etc/exports` lines look like `/path client(options)`. `exportfs -rv` applies them.
@@ -1203,6 +1226,16 @@ c: exportfs | -rv | Re-export /etc/exports on the server
 ! systemctl enable --now nfs-server
 ! exportfs -rv
 ! firewall-cmd --permanent --add-service=nfs --add-service=mountd --add-service=rpc-bind; firewall-cmd --reload
+### On-demand home directory
+? On node1, automount `/rhome/remoteuser1` from `node2.lab.example.com:/exports/rhome/remoteuser1`, read-write. Do the previous drill first, then export the home directory from node2 as the first hint shows.
+> On node2 first: `mkdir -p /exports/rhome/remoteuser1; echo "/exports/rhome *(rw,sync)" >> /etc/exports; exportfs -rv`. Every exam's prep script also creates this export.
+> The master map entry goes in `/etc/auto.master.d/NAME.autofs`: `/rhome /etc/auto.rhome`.
+> The map line is `remoteuser1 -rw node2.lab.example.com:/exports/rhome/remoteuser1`. Enable `autofs`.
+! dnf install -y autofs nfs-utils
+! echo "/rhome /etc/auto.rhome" > /etc/auto.master.d/rhome.autofs
+! echo "remoteuser1 -rw,sync node2.lab.example.com:/exports/rhome/remoteuser1" > /etc/auto.rhome
+! systemctl enable --now autofs
+! ls /rhome/remoteuser1; findmnt /rhome/remoteuser1
 ### List a server's exports
 ? From node1, list the shares that node2 exports.
 > `showmount` comes from `nfs-utils`.
